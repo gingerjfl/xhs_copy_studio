@@ -72,6 +72,16 @@ def load_settings() -> Dict[str, Any]:
         for k, v in loaded.items():
             if isinstance(v, dict) and isinstance(merged.get(k), dict):
                 merged[k].update(v)
+            elif k in ("blacklist_topics", "image_sensitive_keywords") and isinstance(v, list):
+                # 自动合并升级新增的实测高危黑名单词，同时保留用户自定义词
+                seen_set = set()
+                combined = []
+                for item in list(v) + list(DEFAULT_SETTINGS[k]):
+                    s = str(item).strip()
+                    if s and s not in seen_set:
+                        seen_set.add(s)
+                        combined.append(s)
+                merged[k] = combined
             else:
                 merged[k] = v
         return merged
@@ -200,7 +210,7 @@ async def api_rewrite(request: Request) -> JSONResponse:
             raw_topics=body.get("topics", ""),
             settings=settings,
             length_mode=body.get("length_mode", "ultra_short"),
-            max_topics=int(body.get("max_topics", 5)),
+            max_topics=int(body.get("max_topics", 3)),
             auto_fill_cover=bool(body.get("auto_fill_cover", True)),
             pinned_topics=body.get("pinned_topics") or [],
             excluded_topics=body.get("excluded_topics") or [],
@@ -487,7 +497,7 @@ async def api_platform_batch_reimport(request: Request) -> JSONResponse:
         target_group = body.get("material_group")
         remark_prefix = str(body.get("remark_prefix") or "被删优化重导").strip()
         length_mode = str(body.get("length_mode") or "ultra_short")
-        max_topics = int(body.get("max_topics") or 5)
+        max_topics = int(body.get("max_topics") or 3)
         mask_style = str(body.get("mask_style") or "frosted_blur")
 
         client = sync_platform_client()

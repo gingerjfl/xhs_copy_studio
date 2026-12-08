@@ -435,7 +435,7 @@ async def batch_optimize_and_reimport(
     platform_client: XhsPlatformClient,
     settings: Dict[str, Any],
     length_mode: str = "ultra_short",
-    max_topics: int = 5,
+    max_topics: int = 3,
     mask_style: str = "frosted_blur",
     anti_dup_strength: str = "strong",
     filter_preset: str = "warm_clean",
