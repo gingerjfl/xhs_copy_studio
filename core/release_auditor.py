@@ -271,6 +271,13 @@ async def audit_published_works(
             }
 
         entry = grouped[dedup_key]
+        # 补齐同源发布记录中可能附带的话题与原图
+        for t in topics:
+            if t not in entry["topics"]:
+                entry["topics"].append(t)
+        for u in urls:
+            if u not in entry["urls"]:
+                entry["urls"].append(u)
         entry["total_publishes"] += 1
         st = link_check["note_state"]
         if st == "deleted":
@@ -292,13 +299,13 @@ async def audit_published_works(
 
     items = list(grouped.values())
 
-    # 对「已被删除」或「中高风险」的前 10 条素材的首图做一次快速 Vision OCR 敏感词抽检，定位图片违规原因
+    # 对所有「已被删除」或「中高风险」素材的首图做 Vision OCR 敏感词扫描，定位图片违规原因
     if check_ocr_on_flagged:
         ocr_kws = settings.get("image_sensitive_keywords", DEFAULT_IMAGE_SENSITIVE_KEYWORDS)
         flagged_with_img = [
             it for it in items
             if (it["deleted_count"] > 0 or it["risk_score"] >= 20) and it["urls"]
-        ][:10]
+        ][:30]
 
         if flagged_with_img:
             async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as img_hc:
@@ -383,6 +390,7 @@ async def batch_optimize_and_reimport(
     """
     ocr_kws = settings.get("image_sensitive_keywords", DEFAULT_IMAGE_SENSITIVE_KEYWORDS)
     results: List[Dict[str, Any]] = []
+    used_titles: set = set()
 
     async with httpx.AsyncClient(timeout=25.0, follow_redirects=True) as img_hc:
         for idx, item in enumerate(items):
@@ -401,20 +409,30 @@ async def batch_optimize_and_reimport(
 
             tmp_files: List[Path] = []
             try:
-                # 1. 隐晦化改写文案与话题精简
-                rw = await rewrite_full_note(
-                    raw_title=orig_title,
-                    raw_content=orig_content,
-                    raw_topics=orig_topics,
-                    settings=settings,
-                    length_mode=length_mode,
-                    max_topics=max_topics,
-                    auto_fill_cover=True,
-                )
-                # 轮换选用 3 套风格中风险分最低的方案，使同批次多条素材句式风格各不相同
-                variants = rw["variants"]
-                chosen_v = sorted(variants, key=lambda v: v["after_risk_score"])[idx % len(variants)]
+                # 1. 隐晦化改写文案与话题精简（自动避开同批次已用过的标题，避免同组重名）
+                chosen_v = None
+                rw = None
+                for attempt_try in range(4):
+                    rw = await rewrite_full_note(
+                        raw_title=orig_title,
+                        raw_content=orig_content,
+                        raw_topics=orig_topics,
+                        settings=settings,
+                        length_mode="short" if idx % 2 == 1 else length_mode,
+                        max_topics=max_topics,
+                        auto_fill_cover=True,
+                    )
+                    variants = rw["variants"]
+                    ordered = [variants[(idx + k) % len(variants)] for k in range(len(variants))]
+                    non_dup = [v for v in ordered if v["title"] not in used_titles and v["title"] != orig_title]
+                    if non_dup:
+                        chosen_v = sorted(non_dup, key=lambda v: v["after_risk_score"])[0]
+                        break
+                    chosen_v = sorted(ordered, key=lambda v: v["after_risk_score"])[0]
+
+                assert rw is not None and chosen_v is not None
                 new_title = chosen_v["title"]
+                used_titles.add(new_title)
                 new_content = chosen_v["content"]
                 new_topics = rw["topic_optimization"]["final_topics"]
 
