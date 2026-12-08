@@ -11,6 +11,7 @@ import asyncio
 import html as html_lib
 import re
 import tempfile
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -58,6 +59,10 @@ EMPTY_SHELL_TITLES = {
     "页面不见了",
 }
 
+# 缓存笔记链接探测结果 (15分钟 TTL)，避免短时间重复高频请求触发小红书滑块限流
+_ZPURL_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_CACHE_TTL_SECONDS = 900.0
+
 
 def extract_note_id(zpurl: str) -> str:
     m = re.search(r"/(?:discovery/item|explore)/([0-9a-fA-F]{24})", zpurl or "")
@@ -71,7 +76,7 @@ async def check_single_xhs_link(
 ) -> Dict[str, Any]:
     """
     请求小红书分享链接 zpurl，兼容国内 xiaohongshu.com 与海外 rednote.com 两种跳转形态，
-    精准判定笔记「正常存活 (alive)」还是「已被删除/屏蔽 (deleted)」。
+    精准区分「正常存活 (alive)」「已被删除/屏蔽 (deleted)」与「频次受限/验证码 (rate_limited)」。
     """
     if not zpurl:
         return {
@@ -81,67 +86,113 @@ async def check_single_xhs_link(
             "final_url": "",
         }
 
+    now = time.time()
+    cached = _ZPURL_CACHE.get(zpurl)
+    if cached and (now - cached[0]) < _CACHE_TTL_SECONDS:
+        return cached[1]
+
     note_id = extract_note_id(zpurl)
     async with semaphore:
+        await asyncio.sleep(0.12)
         try:
             resp = await http_client.get(zpurl)
             final_url = str(resp.url)
+            lower_final = final_url.lower()
             parsed_u = urlparse(final_url)
             path = parsed_u.path.rstrip("/")
 
-            if resp.status_code == 404 or "/404" in path:
+            # 0. 区分小红书访问过快触发的滑块/频控拦截，避免误判为笔记被删
+            if (
+                resp.status_code in (429, 461, 403)
+                or "captcha" in lower_final
+                or "website-login/verify" in lower_final
+                or "sec_verify" in lower_final
+            ):
                 return {
+                    "note_state": "rate_limited",
+                    "state_label": "访问频控(可点击手动核验)",
+                    "detail": f"短时间探测较密集触发小红书临时频控 (HTTP {resp.status_code})",
+                    "final_url": final_url,
+                }
+
+            if resp.status_code == 404 or "/404" in path:
+                res = {
                     "note_state": "deleted",
                     "state_label": "已被小红书删除",
                     "detail": f"跳转至 404 页面 (HTTP {resp.status_code})",
                     "final_url": final_url,
                 }
+                _ZPURL_CACHE[zpurl] = (time.time(), res)
+                return res
 
             body = resp.text or ""
             m_title = re.search(r"<title[^>]*>(.*?)</title>", body, re.S | re.I)
             raw_page_title = html_lib.unescape(m_title.group(1)).strip() if m_title else ""
             norm_title = re.sub(r"\s+", " ", raw_page_title).strip()
+            lower_title = norm_title.lower()
 
-            # 1. 重定向回首页/发现页（丢失 note_id）
-            if note_id and note_id.lower() not in final_url.lower():
+            if "验证码" in norm_title or "安全验证" in norm_title or "captcha" in lower_title:
                 return {
+                    "note_state": "rate_limited",
+                    "state_label": "访问频控(可点击手动核验)",
+                    "detail": "触发小红书网页端访问频率安全验证",
+                    "final_url": final_url,
+                }
+
+            # 1. 重定向回纯首页/发现页（丢失 note_id 且非登录验证跳转）
+            if note_id and note_id.lower() not in lower_final:
+                if "login" in lower_final:
+                    return {
+                        "note_state": "rate_limited",
+                        "state_label": "需登录核验",
+                        "detail": "跳转至小红书登录页，可点击链接在浏览器直接查看",
+                        "final_url": final_url,
+                    }
+                res = {
                     "note_state": "deleted",
                     "state_label": "已被小红书删除",
                     "detail": f"笔记链接失效并被重定向至首页 ({parsed_u.netloc}{path or '/'})",
                     "final_url": final_url,
                 }
+                _ZPURL_CACHE[zpurl] = (time.time(), res)
+                return res
 
             # 2. rednote.com / xiaohongshu.com 空标题壳（例如 "<title>- rednote</title>" 或 "global lifestyle hub"）
-            lower_title = norm_title.lower()
             if (
                 norm_title in EMPTY_SHELL_TITLES
                 or lower_title.startswith("- rednote")
                 or lower_title.startswith("- 小红书")
                 or "global lifestyle hub" in lower_title
             ):
-                return {
+                res = {
                     "note_state": "deleted",
                     "state_label": "已被小红书删除",
                     "detail": f"笔记详情为空壳/不可见 (页面标题: {norm_title or '空'})",
                     "final_url": final_url,
                 }
+                _ZPURL_CACHE[zpurl] = (time.time(), res)
+                return res
 
             # 3. 明确包含不可浏览/已删除提示文案
             for bad_kw in DELETED_HTML_KEYWORDS:
                 if bad_kw in body:
-                    return {
+                    res = {
                         "note_state": "deleted",
                         "state_label": "已被小红书删除",
                         "detail": f"页面提示「{bad_kw}」",
                         "final_url": final_url,
                     }
+                    _ZPURL_CACHE[zpurl] = (time.time(), res)
+                    return res
 
-            return {
+            res = {
                 "note_state": "alive",
                 "state_label": "正常存活",
                 "detail": f"页面正常展示 ({norm_title[:36]})",
                 "final_url": final_url,
             }
+            _ZPURL_CACHE[zpurl] = (time.time(), res)
+            return res
         except Exception as exc:
             return {
                 "note_state": "unknown",
@@ -182,8 +233,8 @@ async def audit_published_works(
         if key_tc[0] and key_tc not in lib_by_text:
             lib_by_text[key_tc] = m
 
-    # 并发探测所有包含 zpurl 的小红书链接
-    sem = asyncio.Semaphore(8)
+    # 并发探测所有包含 zpurl 的小红书链接（温和并发度 + 15分钟缓存，避免触发小红书频控）
+    sem = asyncio.Semaphore(4)
     unique_zpurls = list({r["zpurl"] for r in release_rows if r.get("zpurl")})
     zpurl_results: Dict[str, Dict[str, Any]] = {}
 
