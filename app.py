@@ -25,6 +25,7 @@ from starlette.staticfiles import StaticFiles
 from core.copy_rewriter import diagnose_note, parse_raw_topics, rewrite_full_note
 from core.image_processor import ensure_vision_binary, process_image_stealth, scan_image_ocr
 from core.platform_client import XhsPlatformClient
+from core.release_auditor import audit_published_works, batch_optimize_and_reimport
 from core.risk_lexicon import (
     DEFAULT_IMAGE_SENSITIVE_KEYWORDS,
     DEFAULT_PROTECTED_TOPIC_KEYWORDS,
@@ -457,6 +458,58 @@ async def api_platform_publish(request: Request) -> JSONResponse:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
 
 
+async def api_platform_audit_releases(request: Request) -> JSONResponse:
+    try:
+        body = await request.json()
+        scan_count = int(body.get("scan_count", 60))
+        check_ocr = bool(body.get("check_ocr", True))
+        client = sync_platform_client()
+        settings = load_settings()
+        res = await audit_published_works(
+            platform_client=client,
+            settings=settings,
+            scan_count=scan_count,
+            check_ocr_on_flagged=check_ocr,
+        )
+        return JSONResponse(res)
+    except Exception as exc:
+        traceback.print_exc()
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+
+
+async def api_platform_batch_reimport(request: Request) -> JSONResponse:
+    try:
+        body = await request.json()
+        items = body.get("items") or []
+        if not items:
+            return JSONResponse({"ok": False, "error": "请至少勾选 1 条需要优化重导的素材"}, status_code=400)
+
+        target_group = body.get("material_group")
+        remark_prefix = str(body.get("remark_prefix") or "被删优化重导").strip()
+        length_mode = str(body.get("length_mode") or "ultra_short")
+        max_topics = int(body.get("max_topics") or 5)
+        mask_style = str(body.get("mask_style") or "frosted_blur")
+
+        client = sync_platform_client()
+        settings = load_settings()
+        res = await batch_optimize_and_reimport(
+            items=items,
+            target_material_group=int(target_group) if target_group not in (None, "", -1, "-1") else None,
+            remark_prefix=remark_prefix,
+            platform_client=client,
+            settings=settings,
+            length_mode=length_mode,
+            max_topics=max_topics,
+            mask_style=mask_style,
+            anti_dup_strength="strong",
+            filter_preset="warm_clean",
+        )
+        return JSONResponse(res)
+    except Exception as exc:
+        traceback.print_exc()
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+
+
 routes = [
     Route("/", index_page, methods=["GET"]),
     Route("/api/settings", api_get_settings, methods=["GET"]),
@@ -471,6 +524,8 @@ routes = [
     Route("/api/platform/groups", api_platform_create_group, methods=["POST"]),
     Route("/api/platform/materials", api_platform_materials, methods=["GET"]),
     Route("/api/platform/publish", api_platform_publish, methods=["POST"]),
+    Route("/api/platform/audit-releases", api_platform_audit_releases, methods=["POST"]),
+    Route("/api/platform/batch-reimport", api_platform_batch_reimport, methods=["POST"]),
     Mount("/static", app=StaticFiles(directory=str(STATIC_DIR)), name="static"),
     Mount("/media", app=StaticFiles(directory=str(DATA_DIR)), name="media"),
 ]

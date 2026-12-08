@@ -190,6 +190,76 @@ class XhsPlatformClient:
 
         return parsed_rows
 
+    async def list_work_releases(
+        self,
+        page: int = 1,
+        page_size: int = 80,
+        status: str = "-1",
+        keyword: str = "",
+    ) -> Dict[str, Any]:
+        """拉取『作品发布』(/video/api/release/list) 任务记录（含小红书笔记链接 zpurl 与原图 img）。"""
+        params = {
+            "title": keyword.strip(),
+            "username_id": "",
+            "status": str(status),
+            "remark": "",
+            "page": page,
+            "page_size": page_size,
+        }
+        data = await self._request("GET", "/video/api/release/list", params=params)
+        payload = data.get("data") or {}
+        rows = payload.get("date") or []
+        total = int(payload.get("count") or len(rows))
+
+        parsed: List[Dict[str, Any]] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            raw_img = row.get("img") or row.get("url") or []
+            imgs: List[str] = []
+            if isinstance(raw_img, list):
+                imgs = [str(u).strip() for u in raw_img if u and str(u).strip()]
+            elif isinstance(raw_img, str) and raw_img.strip():
+                s = raw_img.strip()
+                if s.startswith("["):
+                    try:
+                        imgs = [str(u).strip() for u in json.loads(s) if u and str(u).strip()]
+                    except Exception:
+                        imgs = []
+                else:
+                    imgs = [u.strip() for u in s.split(",") if u.strip()]
+
+            raw_topic = row.get("topic") or []
+            topics: List[str] = []
+            if isinstance(raw_topic, list):
+                topics = [str(t).strip().lstrip("#") for t in raw_topic if t and str(t).strip()]
+            elif isinstance(raw_topic, str) and raw_topic.strip():
+                ts = raw_topic.strip()
+                if ts.startswith("["):
+                    try:
+                        topics = [str(t).strip().lstrip("#") for t in json.loads(ts) if t and str(t).strip()]
+                    except Exception:
+                        topics = []
+                else:
+                    topics = [t.strip().lstrip("#") for t in ts.split(",") if t.strip()]
+
+            parsed.append({
+                "id": row.get("id"),
+                "username": row.get("username") or "",
+                "redid": row.get("redid") or "",
+                "title": (row.get("name") or row.get("title") or "").strip(),
+                "content": (row.get("content") or "").strip(),
+                "topics": topics,
+                "urls": imgs,
+                "zpurl": (row.get("zpurl") or "").strip(),
+                "status": str(row.get("status") if row.get("status") is not None else ""),
+                "remark": (row.get("remark") or "").strip(),
+                "mentions": (row.get("mentions") or "").strip(),
+                "create_time": (row.get("create_time") or "").strip(),
+            })
+
+        return {"total": total, "rows": parsed}
+
     async def get_oss_sts(self) -> Dict[str, str]:
         data = await self._request("GET", "/video/api/get/os/list")
         oss_cfg = data.get("data") or {}

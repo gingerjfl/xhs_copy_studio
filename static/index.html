@@ -22,6 +22,7 @@
         <span id="platformStatusText">正在连接 47.76.171.125...</span>
       </span>
       <button id="btnLoadSample" class="btn btn-ghost" type="button">🧪 载入高危测试样本</button>
+      <button id="btnOpenAuditModal" class="btn btn-primary" type="button">🔍 巡检被删 &amp; 高危作品重导</button>
       <button id="btnOpenImportModal" class="btn btn-secondary" type="button">📥 从平台素材库拉取</button>
       <button id="btnOpenSettings" class="btn btn-outline" type="button">⚙️ 词库与大模型设置</button>
     </div>
@@ -316,6 +317,63 @@
       </div>
     </section>
   </main>
+
+  <!-- Modal 0: Audit Published Notes (Deleted & High-Risk Detection + Batch Re-import) -->
+  <div id="auditModal" class="modal-backdrop" hidden>
+    <div class="modal-card modal-xl">
+      <div class="modal-header">
+        <div>
+          <h3>🔍 作品发布链接存活巡检 &amp; 被删/高危素材优化重导</h3>
+          <p class="subtitle">自动检测「作品发布」中小红书链接是否已被秒删、扫描高风险文案话题与原图 OCR 敏感词，并一键隐晦优化重新导入「素材列表」</p>
+        </div>
+        <button class="modal-close" data-close="auditModal" type="button">✕</button>
+      </div>
+
+      <div class="audit-toolbar">
+        <select id="auditScanCount">
+          <option value="40">巡检最近 40 条发布记录（快速）</option>
+          <option value="80" selected>巡检最近 80 条发布记录（推荐）</option>
+          <option value="150">巡检最近 150 条发布记录（深度）</option>
+        </select>
+        <select id="auditFilterMode">
+          <option value="flagged" selected>🚨 仅看「已被小红书删除」或「高风险」素材</option>
+          <option value="deleted">❌ 仅看「已被小红书删除」的素材</option>
+          <option value="high_risk">⚠️ 仅看文案/话题/图片含高风险词素材</option>
+          <option value="all">📋 显示全部检测素材（含正常存活对照）</option>
+        </select>
+        <label class="checkbox-row">
+          <input id="auditCheckOcr" type="checkbox" checked />
+          <span>抽检原图 OCR 敏感字</span>
+        </label>
+        <button id="btnRunAudit" class="btn btn-primary btn-sm" type="button">🔍 立即开始巡检</button>
+      </div>
+
+      <div id="auditSummaryBar" class="audit-summary-bar" hidden></div>
+
+      <div id="auditBatchBar" class="audit-batch-bar" hidden>
+        <label class="checkbox-row">
+          <input id="auditSelectAll" type="checkbox" />
+          <strong id="auditSelectedCountText">全选当前列表 (已选 0 条)</strong>
+        </label>
+        <div class="audit-batch-right">
+          <span>优化后导入分组：</span>
+          <select id="auditTargetGroupSelect">
+            <option value="">保持原素材分组</option>
+          </select>
+          <button id="btnAuditNewGroup" class="btn btn-sm btn-outline" type="button">+ 新建分组</button>
+          <button id="btnBatchReimport" class="btn btn-primary btn-sm" type="button">
+            ⚡ 一键批量隐晦优化并重新导入素材列表
+          </button>
+        </div>
+      </div>
+
+      <div id="auditBatchResultBox" class="audit-result-box" hidden></div>
+
+      <div id="auditListContainer" class="audit-list-container">
+        <div class="empty-hint">点击上方「🔍 立即开始巡检」，工具将自动访问作品发布中的小红书笔记链接，找出已被删与高风险的素材</div>
+      </div>
+    </div>
+  </div>
 
   <!-- Modal 1: Import from 47.76.171.125 Material Library -->
   <div id="importModal" class="modal-backdrop" hidden>

@@ -12,6 +12,8 @@ const state = {
   activeImageIdx: 0,
   viewMode: "processed", // "processed" | "boxes"
   platformGroups: [],
+  auditItems: [],
+  auditSelectedKeys: new Set(),
 };
 
 // Utilities
@@ -603,9 +605,12 @@ async function refreshPlatformGroups() {
 
     const sel1 = $("platformGroupSelect");
     const sel2 = $("importGroupFilter");
+    const sel3 = $("auditTargetGroupSelect");
     const prevVal = sel1.value;
+    const prevAuditVal = sel3 ? sel3.value : "";
     sel1.innerHTML = `<option value="">不指定分组（默认全部）</option>`;
     sel2.innerHTML = `<option value="-1">全部分组</option>`;
+    if (sel3) sel3.innerHTML = `<option value="">保持原素材分组</option>`;
 
     state.platformGroups.forEach((g) => {
       const opt1 = document.createElement("option");
@@ -617,8 +622,16 @@ async function refreshPlatformGroups() {
       opt2.value = g.id;
       opt2.textContent = g.name;
       sel2.appendChild(opt2);
+
+      if (sel3) {
+        const opt3 = document.createElement("option");
+        opt3.value = g.id;
+        opt3.textContent = g.name;
+        sel3.appendChild(opt3);
+      }
     });
     if (prevVal) sel1.value = prevVal;
+    if (sel3 && prevAuditVal) sel3.value = prevAuditVal;
   } catch (err) {
     pill.className = "status-pill status-err";
     textEl.textContent = "平台暂未连通（本地功能正常可用）";
@@ -675,6 +688,217 @@ async function loadPlatformMaterials() {
     });
   } catch (err) {
     container.innerHTML = `<div class="empty-hint">拉取失败: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+// Audit Published Notes (Deleted & High-Risk Detection + Batch Reimport)
+function getFilteredAuditItems() {
+  const mode = $("auditFilterMode").value;
+  return state.auditItems.filter((it) => {
+    if (mode === "deleted") return it.deleted_count > 0;
+    if (mode === "high_risk") return it.risk_score >= 20 || (it.ocr_sensitive_hits && it.ocr_sensitive_hits.length > 0);
+    if (mode === "flagged") return it.needs_optimize;
+    return true;
+  });
+}
+
+function updateAuditSelectionUI() {
+  const visible = getFilteredAuditItems();
+  const selectedInVisible = visible.filter((it) => state.auditSelectedKeys.has(it.audit_key));
+  $("auditSelectedCountText").textContent = `全选当前列表 (已选 ${state.auditSelectedKeys.size} 条)`;
+  $("auditSelectAll").checked = visible.length > 0 && selectedInVisible.length === visible.length;
+}
+
+async function runReleaseAudit() {
+  const container = $("auditListContainer");
+  const btn = $("btnRunAudit");
+  const origText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "⏳ 正在访问小红书链接巡检...";
+  $("auditBatchResultBox").hidden = true;
+  container.innerHTML = `<div class="empty-hint">⏳ 正在拉取「作品发布」记录并并发检测小红书笔记链接存活状态与原图 OCR 风控，请稍候（约 4~8 秒）...</div>`;
+
+  try {
+    const scanCount = Number($("auditScanCount").value || 80);
+    const checkOcr = $("auditCheckOcr").checked;
+    const data = await apiJson("/api/platform/audit-releases", {
+      method: "POST",
+      body: JSON.stringify({ scan_count: scanCount, check_ocr: checkOcr }),
+    });
+
+    state.auditItems = data.items || [];
+    state.auditSelectedKeys = new Set(
+      state.auditItems.filter((it) => it.needs_optimize && it.urls && it.urls.length > 0).map((it) => it.audit_key)
+    );
+
+    const s = data.summary;
+    const sumBar = $("auditSummaryBar");
+    sumBar.hidden = false;
+    sumBar.innerHTML = `
+      <span>📋 扫描发布任务：<strong>${s.scanned_releases}</strong> 条</span>
+      <span>🔗 探测小红书链接：<strong>${s.checked_links}</strong> 条</span>
+      <span style="color:#dc2626">❌ 已被小红书删除：<strong>${s.deleted_links}</strong> 篇</span>
+      <span style="color:#059669">✅ 正常存活：<strong>${s.alive_links}</strong> 篇</span>
+      <span style="color:#d97706">🚨 检出需优化重导素材：<strong>${s.flagged_materials}</strong> / ${s.unique_materials} 组</span>
+    `;
+    $("auditBatchBar").hidden = false;
+    renderAuditList();
+  } catch (err) {
+    container.innerHTML = `<div class="empty-hint">巡检失败: ${escapeHtml(err.message)}</div>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origText;
+  }
+}
+
+function renderAuditList() {
+  const container = $("auditListContainer");
+  const list = getFilteredAuditItems();
+  updateAuditSelectionUI();
+
+  if (!list.length) {
+    container.innerHTML = `<div class="empty-hint">当前筛选条件下没有记录（可切换上方筛选下拉框查看全部）</div>`;
+    return;
+  }
+
+  container.innerHTML = "";
+  list.forEach((it) => {
+    const row = document.createElement("div");
+    row.className = `audit-row-card ${it.deleted_count > 0 ? "is-deleted" : ""}`;
+    const cover = (it.urls && it.urls[0]) || "";
+    const topicsStr = (it.topics || []).map((t) => `#${t}`).join(" ");
+    const checked = state.auditSelectedKeys.has(it.audit_key);
+
+    const statusBadge =
+      it.deleted_count > 0
+        ? `<span class="badge-pill badge-del">❌ 已被小红书删除 (${it.deleted_count}/${it.total_publishes}篇)</span>`
+        : it.alive_count > 0
+        ? `<span class="badge-pill badge-alive">✅ 链接存活 (${it.alive_count}/${it.total_publishes}篇)</span>`
+        : `<span class="badge-pill badge-grp">${escapeHtml(it.records[0]?.state_label || "未生成链接")}</span>`;
+
+    const riskBadge =
+      it.risk_score >= 20
+        ? `<span class="badge-pill badge-warn">⚠️ 文案/话题风控 ${it.risk_score} 分</span>`
+        : `<span class="badge-pill badge-grp">文案风控 ${it.risk_score} 分</span>`;
+
+    const ocrBadge =
+      it.ocr_sensitive_hits && it.ocr_sensitive_hits.length
+        ? `<span class="badge-pill badge-del">🖼️ 原图敏感字: ${escapeHtml(it.ocr_sensitive_hits.slice(0, 2).join(" / "))}</span>`
+        : "";
+
+    const linksHtml = (it.records || [])
+      .filter((r) => r.zpurl)
+      .slice(0, 4)
+      .map((r, i) => {
+        const isDel = r.note_state === "deleted";
+        const tag = isDel ? "已删" : r.note_state === "alive" ? "存活" : "查看";
+        return `<a class="xhs-link-pill ${isDel ? "deleted" : ""}" href="${escapeHtml(r.zpurl)}" target="_blank" rel="noopener" title="${escapeHtml(r.detail)}">🔗 笔记链接${i + 1} (${tag}) ↗</a>`;
+      })
+      .join("");
+
+    row.innerHTML = `
+      <div style="padding-top:4px">
+        <input type="checkbox" class="audit-item-cb" ${checked ? "checked" : ""} ${!it.urls.length ? "disabled" : ""} />
+      </div>
+      ${cover ? `<img class="audit-thumb" src="${escapeHtml(cover)}" alt="cover" />` : `<div class="audit-thumb"></div>`}
+      <div>
+        <div class="audit-badges">
+          ${statusBadge}
+          ${riskBadge}
+          ${ocrBadge}
+          <span class="badge-pill badge-grp">分组: ${escapeHtml(it.material_group_name)} · ${it.urls.length}图</span>
+        </div>
+        <div class="mat-title">${escapeHtml(it.title || "(无标题)")}</div>
+        <div class="mat-desc">${escapeHtml(it.content || "(无正文)")}</div>
+        <div class="mat-topics" style="margin-top:3px">${escapeHtml(topicsStr || "（发布记录未带话题）")}</div>
+        <div style="font-size:11.5px;color:#b45309;margin-top:3px">📌 诊断：${escapeHtml(it.flag_summary)}</div>
+        <div class="audit-links-row">${linksHtml}</div>
+      </div>
+      <div class="audit-row-actions">
+        <button class="btn btn-sm btn-outline btn-load-single" type="button">✨ 载入工作台精修</button>
+        <button class="btn btn-sm btn-primary btn-auto-single" type="button" ${!it.urls.length ? "disabled" : ""}>🚀 自动优化并重导</button>
+      </div>
+    `;
+
+    row.querySelector(".audit-item-cb").addEventListener("change", (e) => {
+      if (e.target.checked) state.auditSelectedKeys.add(it.audit_key);
+      else state.auditSelectedKeys.delete(it.audit_key);
+      updateAuditSelectionUI();
+    });
+
+    row.querySelector(".btn-load-single").addEventListener("click", async () => {
+      $("auditModal").hidden = true;
+      $("rawTitle").value = it.title || "";
+      $("rawContent").value = it.content || "";
+      $("rawTopics").value = topicsStr;
+      if (it.material_group) {
+        $("platformGroupSelect").value = String(it.material_group);
+      }
+      $("publishRemark").value = "被删高危优化版";
+      updateRawCounters();
+      await Promise.all([
+        runCopyRewrite(),
+        it.urls && it.urls.length ? importImageUrls(it.urls) : Promise.resolve(),
+      ]);
+    });
+
+    row.querySelector(".btn-auto-single").addEventListener("click", async () => {
+      await executeBatchReimport([it]);
+    });
+
+    container.appendChild(row);
+  });
+}
+
+async function executeBatchReimport(itemsToProcess) {
+  if (!itemsToProcess || !itemsToProcess.length) {
+    showToast("请先勾选需要优化重新导入的素材");
+    return;
+  }
+
+  const btn = $("btnBatchReimport");
+  const origText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = `⏳ 正在自动洗稿洗图并重导 (${itemsToProcess.length}条)...`;
+
+  const resBox = $("auditBatchResultBox");
+  resBox.hidden = false;
+  resBox.innerHTML = `⏳ 正在执行全自动流水线（文案隐晦改写 ➜ 话题保核删危 ➜ Vision OCR 原图打码 & 强力破指纹 ➜ 上传阿里云 OSS & 写入素材列表），共 ${itemsToProcess.length} 条...`;
+
+  try {
+    const res = await apiJson("/api/platform/batch-reimport", {
+      method: "POST",
+      body: JSON.stringify({
+        items: itemsToProcess,
+        material_group: $("auditTargetGroupSelect").value || null,
+        remark_prefix: "被删优化重导",
+        length_mode: $("lengthMode").value,
+        max_topics: Number($("maxTopics").value),
+        mask_style: $("maskStyleSelect").value,
+      }),
+    });
+
+    const lines = (res.results || []).map((r) => {
+      if (!r.ok) {
+        return `<div style="color:#b91c1c">❌ 「${escapeHtml(r.orig_title)}」失败：${escapeHtml(r.error)}</div>`;
+      }
+      const tags = (r.new_topics || []).map((t) => `#${t}`).join(" ");
+      return `<div>✅ 原「${escapeHtml(r.orig_title)}」 ➜ 新标题：<strong>${escapeHtml(r.new_title)}</strong> ｜ 保留话题：${escapeHtml(tags)} ｜ 刷新 ${r.image_count} 张防封图（自动遮挡 ${r.masked_boxes} 处敏感字）</div>`;
+    });
+
+    resBox.innerHTML = `
+      <div style="font-weight:700;margin-bottom:6px">
+        🎉 批量优化重导完成：成功 ${res.succeeded} / ${res.total} 条！已写入 <a href="http://47.76.171.125/video-resources/material-list" target="_blank" rel="noopener">47.76.171.125 素材列表 ↗</a>
+      </div>
+      ${lines.join("")}
+    `;
+    showToast(`🚀 已成功优化并重新导入 ${res.succeeded} 条素材至平台素材列表！`);
+  } catch (err) {
+    resBox.innerHTML = `<div style="color:#b91c1c">❌ 批量重导异常：${escapeHtml(err.message)}</div>`;
+    showToast(`批量重导失败: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origText;
   }
 }
 
@@ -912,6 +1136,46 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   $("btnDownloadZip").addEventListener("click", downloadZipBundle);
   $("btnPublishPlatform").addEventListener("click", publishToPlatform);
+
+  // Audit Modal Events
+  $("btnOpenAuditModal").addEventListener("click", () => {
+    $("auditModal").hidden = false;
+    if (!state.auditItems.length) {
+      runReleaseAudit();
+    }
+  });
+  $("btnRunAudit").addEventListener("click", runReleaseAudit);
+  $("auditFilterMode").addEventListener("change", renderAuditList);
+  $("auditSelectAll").addEventListener("change", (e) => {
+    const visible = getFilteredAuditItems();
+    visible.forEach((it) => {
+      if (!it.urls || !it.urls.length) return;
+      if (e.target.checked) state.auditSelectedKeys.add(it.audit_key);
+      else state.auditSelectedKeys.delete(it.audit_key);
+    });
+    renderAuditList();
+  });
+  $("btnAuditNewGroup").addEventListener("click", async () => {
+    const name = prompt("请输入用于存放「被删/高危优化后素材」的新分组名（例如：12.8被删优化重导）：");
+    if (!name || !name.trim()) return;
+    try {
+      const res = await apiJson("/api/platform/groups", {
+        method: "POST",
+        body: JSON.stringify({ name: name.trim() }),
+      });
+      await refreshPlatformGroups();
+      if (res.created && res.created.id) {
+        $("auditTargetGroupSelect").value = String(res.created.id);
+      }
+      showToast(`✅ 已创建分组「${name.trim()}」`);
+    } catch (err) {
+      showToast(`创建分组失败: ${err.message}`);
+    }
+  });
+  $("btnBatchReimport").addEventListener("click", async () => {
+    const selected = state.auditItems.filter((it) => state.auditSelectedKeys.has(it.audit_key));
+    await executeBatchReimport(selected);
+  });
 
   // Import Modal
   $("btnOpenImportModal").addEventListener("click", () => {
