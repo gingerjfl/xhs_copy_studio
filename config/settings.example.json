@@ -1,0 +1,13 @@
+{
+  "platform": {
+    "web_url": "http://47.76.171.125/video-publishing/work-release",
+    "api_base": "http://47.76.171.125:9001",
+    "username": "777",
+    "password": ""
+  },
+  "llm": {
+    "api_base": "https://api.deepseek.com/v1",
+    "api_key": "",
+    "model": "deepseek-chat"
+  }
+}

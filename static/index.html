@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>小红书隐晦种草工作台 · 文案软化 & 实拍图防封去指纹</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- Top Navigation -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">小红书防秒删</span>
+      <div>
+        <h1>小红书隐晦文案 &amp; 实拍图防封工作台</h1>
+        <p class="subtitle">医美去敏软化 · 核心话题锁定 · 破除 pHash/MD5 查重 · Vision OCR 智能柔焦遮挡</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="platformStatusPill" class="status-pill status-idle" title="47.76.171.125 素材库连接状态">
+        <span class="dot"></span>
+        <span id="platformStatusText">正在连接 47.76.171.125...</span>
+      </span>
+      <button id="btnLoadSample" class="btn btn-ghost" type="button">🧪 载入高危测试样本</button>
+      <button id="btnOpenImportModal" class="btn btn-secondary" type="button">📥 从平台素材库拉取</button>
+      <button id="btnOpenSettings" class="btn btn-outline" type="button">⚙️ 词库与大模型设置</button>
+    </div>
+  </header>
+
+  <!-- Main 3-Column Studio -->
+  <main class="workspace">
+    <!-- Column 1: Raw Input -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2>1. 原始素材输入</h2>
+        <button id="btnClearAll" class="btn-link" type="button">清空重填</button>
+      </div>
+
+      <div class="form-group">
+        <div class="label-row">
+          <label for="rawTitle">原始标题（可留空，支持从正文自动提取）</label>
+          <span id="rawTitleCount" class="char-count">0 字</span>
+        </div>
+        <input id="rawTitle" type="text" placeholder="例如：翻出以前的照片 玻尿酸打完差别大到不敢相信" />
+      </div>
+
+      <div class="form-group">
+        <div class="label-row">
+          <label for="rawContent">原始文案（支持把文案+#话题整段直接粘贴进来）</label>
+          <span id="rawContentCount" class="char-count">0 字</span>
+        </div>
+        <textarea id="rawContent" rows="5" placeholder="例如：去重庆铜雀台找朱芯院长面诊做了鼻基底填充和2ml玻尿酸注射，面中凹陷彻底解决了，零恢复期不青不肿，多少钱可以私信我～"></textarea>
+      </div>
+
+      <div class="form-group">
+        <div class="label-row">
+          <label for="rawTopics">原始话题（自动锁定重要白名单，少量剔除高危医疗词）</label>
+        </div>
+        <input id="rawTopics" type="text" placeholder="#重庆铜雀台 #MF骨相高光支架 #媄珀润 #玻尿酸 #面部微调 #鼻基底填充 #自拍" />
+        <div class="protected-hint">
+          <span>🔒 当前必保词：</span>
+          <span id="protectedPreviewTags" class="inline-mini-tags"></span>
+        </div>
+      </div>
+
+      <div class="options-grid">
+        <div class="form-group compact">
+          <label for="lengthMode">输出正文篇幅</label>
+          <select id="lengthMode">
+            <option value="ultra_short" selected>极简素人短句（15~38字 · 推荐铺量）</option>
+            <option value="short">自然日常分享（35~85字 · 真实口语）</option>
+            <option value="detailed">细腻走心记录（90~200字 · 深度种草）</option>
+          </select>
+        </div>
+        <div class="form-group compact">
+          <label for="maxTopics">保留话题总数上限</label>
+          <select id="maxTopics">
+            <option value="3">精简 3 个话题</option>
+            <option value="4">标准 4 个话题</option>
+            <option value="5" selected>均衡 5 个话题（推荐）</option>
+            <option value="6">最多 6 个话题</option>
+          </select>
+        </div>
+      </div>
+
+      <label class="checkbox-row">
+        <input id="autoFillCover" type="checkbox" checked />
+        <span>当商业标签浓度偏高时，自动补 1 个原相机/生活感低风控话题稀释</span>
+      </label>
+
+      <!-- Image Upload Dropzone -->
+      <div class="form-group">
+        <div class="label-row">
+          <label>原始实拍图（最多 8 张，支持 JPG / PNG / WEBP）</label>
+          <span id="imgCountBadge" class="char-count">0 / 8 张</span>
+        </div>
+        <div id="dropzone" class="dropzone">
+          <input id="fileInput" type="file" accept="image/*" multiple hidden />
+          <div class="dropzone-inner">
+            <div class="drop-icon">🖼️</div>
+            <div class="drop-title">点击选择或拖拽实拍图到这里</div>
+            <div class="drop-desc">自动执行 Apple Vision 中英文/二维码识敏打码 + 破除 MD5/pHash 指纹 + 清除 EXIF</div>
+          </div>
+        </div>
+      </div>
+
+      <button id="btnRunAll" class="btn btn-primary btn-block btn-lg" type="button">
+        ✨ 一键生成隐晦文案 &amp; 刷新防封图
+      </button>
+    </section>
+
+    <!-- Column 2: Copywriting & Topics Output -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2>2. 隐晦文案 &amp; 话题去敏结果</h2>
+        <span id="engineBadge" class="engine-badge">准备就绪</span>
+      </div>
+
+      <!-- Risk Score Comparison Card -->
+      <div id="riskCompareCard" class="risk-card">
+        <div class="risk-score-row">
+          <div class="risk-box">
+            <span class="risk-caption">原稿秒删风险</span>
+            <strong id="beforeScoreVal" class="score-num">--</strong>
+            <span id="beforeScoreLabel" class="score-tag">待检测</span>
+          </div>
+          <div class="risk-arrow">➜</div>
+          <div class="risk-box safe">
+            <span class="risk-caption">优化后风控分</span>
+            <strong id="afterScoreVal" class="score-num">--</strong>
+            <span id="afterScoreLabel" class="score-tag">待生成</span>
+          </div>
+        </div>
+        <details id="riskDetailsBox" class="risk-details" hidden>
+          <summary id="riskDetailsSummary">查看原稿命中的高危点（0 项）</summary>
+          <ul id="riskIssueList" class="issue-list"></ul>
+        </details>
+      </div>
+
+      <!-- 3 Style Variants -->
+      <div class="variants-section">
+        <div class="label-row">
+          <label>候选隐晦风格（点击切换采用，支持下方直接微调）</label>
+        </div>
+        <div id="variantCards" class="variant-cards">
+          <div class="empty-hint">点击左侧「一键生成隐晦文案」后，将生成 3 套不同人设语感的安全方案</div>
+        </div>
+      </div>
+
+      <!-- Editable Final Note -->
+      <div class="final-editor-box">
+        <div class="form-group compact">
+          <div class="label-row">
+            <label for="finalTitle">采用标题（严格 ≤ 20 字）</label>
+            <span id="finalTitleCount" class="char-count">0 / 20</span>
+          </div>
+          <input id="finalTitle" type="text" maxlength="30" placeholder="优化后的隐晦标题（≤20字）" />
+        </div>
+
+        <div class="form-group compact">
+          <div class="label-row">
+            <label for="finalContent">采用正文（严格 ≤ 500 字）</label>
+            <span id="finalContentCount" class="char-count">0 / 500</span>
+          </div>
+          <textarea id="finalContent" rows="4" placeholder="优化后的隐晦正文（≤500字）"></textarea>
+        </div>
+
+        <!-- Interactive Topic Chips -->
+        <div class="topics-editor">
+          <div class="label-row">
+            <label>优化后话题（绿色为重要保留，点击已剔除标签可一键恢复）</label>
+            <span id="finalTopicCount" class="char-count">0 个保留</span>
+          </div>
+          <div id="activeTopicChips" class="chip-group"></div>
+          <div id="removedTopicWrapper" class="removed-topics-box" hidden>
+            <span class="removed-label">🗑️ 已剔除高危/冗余话题（点击可恢复）：</span>
+            <div id="removedTopicChips" class="chip-group"></div>
+          </div>
+          <div class="add-topic-inline">
+            <input id="customTopicInput" type="text" placeholder="手动补充话题（无需输入#）" />
+            <button id="btnAddCustomTopic" class="btn btn-sm btn-outline" type="button">+ 添加</button>
+          </div>
+        </div>
+
+        <div class="copy-actions">
+          <button id="btnCopyTitle" class="btn btn-sm btn-outline" type="button">复制标题</button>
+          <button id="btnCopyBodyTopics" class="btn btn-sm btn-outline" type="button">复制正文+话题</button>
+          <button id="btnCopyFullNote" class="btn btn-sm btn-secondary" type="button">📋 一键复制完整笔记</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Column 3: Image Anti-Duplicate & OCR Masking + Platform Sync -->
+    <section class="panel">
+      <div class="panel-header">
+        <h2>3. 实拍图防封处理 &amp; 素材库同步</h2>
+        <button id="btnRerollSeed" class="btn btn-sm btn-outline" type="button" disabled>🔄 换组图像指纹</button>
+      </div>
+
+      <!-- Thumbnail Strip -->
+      <div id="thumbStrip" class="thumb-strip" hidden></div>
+
+      <!-- Controls -->
+      <div class="img-controls-grid">
+        <div class="form-group compact">
+          <label for="maskStyleSelect">敏感区遮挡方式</label>
+          <select id="maskStyleSelect">
+            <option value="frosted_blur" selected>柔焦毛玻璃虚化（最自然无痕）</option>
+            <option value="tape_pill">奶油胶带贴条（适合手拿包装盒）</option>
+            <option value="emoji_sticker">小红书氛围 Emoji 贴纸</option>
+            <option value="soft_mosaic">生活感像素马赛克</option>
+          </select>
+        </div>
+        <div class="form-group compact">
+          <label for="antiDupSelect">防重破指纹强度</label>
+          <select id="antiDupSelect">
+            <option value="light">轻度微调（微裁切+净空EXIF）</option>
+            <option value="medium" selected>标准防重（推荐 · 破pHash查重）</option>
+            <option value="strong">强力破指纹（多账号高频复用）</option>
+          </select>
+        </div>
+        <div class="form-group compact">
+          <label for="filterPresetSelect">小红书色调质感</label>
+          <select id="filterPresetSelect">
+            <option value="warm_clean" selected>奶油暖透（柔和肤色环境）</option>
+            <option value="creamy_film">胶片柔光（低饱和高级感）</option>
+            <option value="cool_clear">冷白清透（干净利落）</option>
+            <option value="none">保持原色（仅微扰指纹）</option>
+          </select>
+        </div>
+        <div class="form-group compact">
+          <label for="stickerTextInput">贴纸/胶带文字</label>
+          <input id="stickerTextInput" type="text" value="✨" placeholder="例如 ✨ 或 ✦日常碎片✦" />
+        </div>
+      </div>
+
+      <!-- View Switcher -->
+      <div class="view-tabs">
+        <button id="tabViewProcessed" class="view-tab active" type="button">✨ 防封成品图预览</button>
+        <button id="tabViewBoxes" class="view-tab" type="button">🎯 原图 OCR 框选 / 手绘加遮挡</button>
+      </div>
+
+      <!-- Image Stage -->
+      <div id="imageStage" class="image-stage">
+        <div id="emptyImagePlaceholder" class="empty-stage">
+          <p>上传左侧实拍图或从 <code>47.76.171.125</code> 导入素材后，</p>
+          <p>此处可预览去指纹成品、开关 OCR 敏感文字框或直接鼠标拖拽手绘遮挡区</p>
+        </div>
+
+        <!-- Processed Preview -->
+        <div id="processedPreviewWrap" class="preview-wrap" hidden>
+          <img id="processedImgEl" alt="防封处理后预览" />
+        </div>
+
+        <!-- Original + Interactive Box Editor -->
+        <div id="boxEditorWrap" class="preview-wrap" hidden>
+          <div id="boxCanvasContainer" class="box-canvas-container">
+            <img id="origImgEl" alt="原图与OCR框" draggable="false" />
+            <div id="overlayBoxesLayer" class="overlay-boxes-layer"></div>
+          </div>
+          <div class="draw-tip">💡 提示：点击框可开关打码；在画面上<strong>按住鼠标拖拽</strong>可手动新增遮挡区域（如院内 Logo、器械盒）</div>
+        </div>
+      </div>
+
+      <!-- OCR Detected Box Chips -->
+      <div id="ocrChipsWrap" class="ocr-chips-wrap" hidden>
+        <div class="label-row">
+          <label>画面识别文字与手绘遮挡区（红色=已柔化遮挡，灰色=保留不遮挡）</label>
+          <button id="btnClearCustomBoxes" class="btn-link" type="button">清除手绘框</button>
+        </div>
+        <div id="ocrBoxChips" class="chip-group"></div>
+      </div>
+
+      <!-- Fingerprint Verification Metrics -->
+      <div id="hashMetricsBox" class="hash-metrics" hidden>
+        <div class="metric-item">
+          <span>MD5 指纹：</span>
+          <code id="md5CompareText">--</code>
+        </div>
+        <div class="metric-item">
+          <span>感知哈希距离：</span>
+          <strong id="hammingDistText" class="safe-text">--</strong>
+        </div>
+        <div class="metric-item">
+          <span>输出规格：</span>
+          <span id="imgSizeSpecText">--</span>
+        </div>
+      </div>
+
+      <!-- Export & Publish to 47.76.171.125 -->
+      <div class="publish-box">
+        <div class="publish-header">
+          <strong>🚀 导出或一键同步至 <code>47.76.171.125</code> 素材库</strong>
+        </div>
+        <div class="publish-grid">
+          <div class="form-group compact">
+            <label for="platformGroupSelect">目标素材分组</label>
+            <div class="inline-select-group">
+              <select id="platformGroupSelect">
+                <option value="">不指定分组（默认全部）</option>
+              </select>
+              <button id="btnNewGroup" class="btn btn-sm btn-outline" type="button" title="在平台新建素材分组">+ 新建</button>
+            </div>
+          </div>
+          <div class="form-group compact">
+            <label for="publishRemark">素材备注（选填）</label>
+            <input id="publishRemark" type="text" placeholder="如：隐晦优化版" />
+          </div>
+        </div>
+
+        <div class="publish-actions">
+          <button id="btnDownloadZip" class="btn btn-outline" type="button">📦 打包下载图文 ZIP</button>
+          <button id="btnPublishPlatform" class="btn btn-primary" type="button">🚀 一键上传至平台素材库</button>
+        </div>
+        <div id="publishResultBanner" class="result-banner" hidden></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal 1: Import from 47.76.171.125 Material Library -->
+  <div id="importModal" class="modal-backdrop" hidden>
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3>📥 从 47.76.171.125 素材列表导入现有图文优化</h3>
+        <button class="modal-close" data-close="importModal" type="button">✕</button>
+      </div>
+      <div class="modal-toolbar">
+        <select id="importGroupFilter">
+          <option value="-1">全部分组</option>
+        </select>
+        <input id="importKeywordInput" type="text" placeholder="按标题搜索素材..." />
+        <button id="btnRefreshMaterials" class="btn btn-secondary btn-sm" type="button">查询素材</button>
+      </div>
+      <div id="materialListContainer" class="material-grid">
+        <div class="empty-hint">正在加载平台素材...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 2: Settings (Lexicon Whitelist & LLM API & Platform Credentials) -->
+  <div id="settingsModal" class="modal-backdrop" hidden>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>⚙️ 重要话题白名单、敏感词库 &amp; 大模型 API 设置</h3>
+        <button class="modal-close" data-close="settingsModal" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="settings-block">
+          <h4>1. 重要必保话题关键词（匹配到的话题将 100% 保留，逗号分隔）</h4>
+          <textarea id="cfgProtectedTopics" rows="2" placeholder="重庆铜雀台, 铜雀台, MF骨相高光支架, MF骨相支架, 媄珀润, 朱芯, 梁海彬"></textarea>
+        </div>
+
+        <div class="settings-block">
+          <h4>2. 自动剔除高危医疗话题黑名单（逗号分隔）</h4>
+          <textarea id="cfgBlacklistTopics" rows="3"></textarea>
+        </div>
+
+        <div class="settings-block">
+          <h4>3. 图片 OCR 自动柔焦遮挡敏感词（识别到包装盒/院名/器械字样自动遮挡）</h4>
+          <textarea id="cfgOcrKeywords" rows="3"></textarea>
+        </div>
+
+        <div class="settings-block">
+          <h4>4. 大模型 API 接入（兼容 OpenAI 格式；留空 Key 则使用内置深度隐晦规则引擎）</h4>
+          <div class="preset-row">
+            <span>快捷预设：</span>
+            <button class="btn-chip" type="button" data-preset="deepseek">DeepSeek</button>
+            <button class="btn-chip" type="button" data-preset="qwen">通义千问</button>
+            <button class="btn-chip" type="button" data-preset="openai">OpenAI</button>
+            <button class="btn-chip" type="button" data-preset="gemini">Gemini</button>
+          </div>
+          <div class="options-grid">
+            <div class="form-group compact">
+              <label>API Base URL</label>
+              <input id="cfgLlmBase" type="text" placeholder="https://api.deepseek.com/v1" />
+            </div>
+            <div class="form-group compact">
+              <label>模型名称 (Model)</label>
+              <input id="cfgLlmModel" type="text" placeholder="deepseek-chat" />
+            </div>
+          </div>
+          <div class="form-group compact">
+            <label>API Key（留空即使用本地零依赖隐晦重构引擎）</label>
+            <input id="cfgLlmKey" type="password" placeholder="sk-..." />
+          </div>
+        </div>
+
+        <div class="settings-block">
+          <h4>5. 发布平台连接信息（47.76.171.125）</h4>
+          <div class="options-grid three-cols">
+            <div class="form-group compact">
+              <label>后端接口地址</label>
+              <input id="cfgPlatBase" type="text" placeholder="http://47.76.171.125:9001" />
+            </div>
+            <div class="form-group compact">
+              <label>账号</label>
+              <input id="cfgPlatUser" type="text" placeholder="777" />
+            </div>
+            <div class="form-group compact">
+              <label>密码</label>
+              <input id="cfgPlatPass" type="password" placeholder="123456" />
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close="settingsModal" type="button">取消</button>
+        <button id="btnSaveSettings" class="btn btn-primary" type="button">保存配置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
