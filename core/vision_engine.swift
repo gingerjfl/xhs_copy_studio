@@ -65,6 +65,17 @@ struct ProcessOutput: Codable {
     let hamming_distance: Int
 }
 
+struct CardInput: Codable {
+    let output_path: String
+    let card_style: String?   // "memo_card" | "cream_poster" | "aura_gradient" | "polaroid_collage"
+    let title: String
+    let content: String
+    let footer_tag: String?
+    let bg_photo_path: String? // used by polaroid_collage
+    let seed: UInt64?
+    let max_bytes: Int?
+}
+
 // MARK: - Deterministic RNG
 
 struct SplitMix64 {
@@ -707,6 +718,412 @@ func runProcess(configPath: String) -> ProcessOutput {
     )
 }
 
+// MARK: - Xiaohongshu Aesthetic Text-Card & Polaroid Generator
+
+func pingFangFont(size: CGFloat, weight: String = "regular") -> NSFont {
+    let nameMap: [String: String] = [
+        "light": "PingFangSC-Light",
+        "regular": "PingFangSC-Regular",
+        "medium": "PingFangSC-Medium",
+        "semibold": "PingFangSC-Semibold"
+    ]
+    if let fname = nameMap[weight], let f = NSFont(name: fname, size: size) {
+        return f
+    }
+    let nsWeight: NSFont.Weight = weight == "semibold" ? .semibold : (weight == "medium" ? .medium : .regular)
+    return NSFont.systemFont(ofSize: size, weight: nsWeight)
+}
+
+func runRenderCard(configPath: String) -> ProcessOutput {
+    guard let cfgData = try? Data(contentsOf: URL(fileURLWithPath: configPath)),
+          let spec = try? JSONDecoder().decode(CardInput.self, from: cfgData) else {
+        return ProcessOutput(
+            ok: false, error: "无法解析卡片配置 JSON",
+            width: 0, height: 0, size_bytes: 0,
+            before_md5: "", after_md5: "", before_dhash: "", after_dhash: "", hamming_distance: 0
+        )
+    }
+
+    let seedVal = spec.seed ?? UInt64(Date().timeIntervalSince1970 * 1000)
+    var rng = SplitMix64(seed: seedVal)
+
+    // Slight randomized canvas dimension jitter around 1080x1440 (3:4 portrait) to prevent identical resolution fingerprint
+    let canvasW = 1080 - Int(rng.next() % 8)
+    let canvasH = 1440 - Int(rng.next() % 10)
+    let w = CGFloat(canvasW)
+    let h = CGFloat(canvasH)
+    let fullRect = CGRect(x: 0, y: 0, width: w, height: h)
+
+    let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+    guard let ctx = CGContext(
+        data: nil,
+        width: canvasW,
+        height: canvasH,
+        bitsPerComponent: 8,
+        bytesPerRow: 0,
+        space: colorSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else {
+        return ProcessOutput(
+            ok: false, error: "创建画布失败",
+            width: 0, height: 0, size_bytes: 0,
+            before_md5: "", after_md5: "", before_dhash: "", after_dhash: "", hamming_distance: 0
+        )
+    }
+
+    // Use flipped NSGraphicsContext (top-left origin!) for natural top-to-bottom typography layout
+    ctx.saveGState()
+    ctx.translateBy(x: 0, y: h)
+    ctx.scaleBy(x: 1.0, y: -1.0)
+    let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: true)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = nsCtx
+
+    let style = spec.card_style ?? "memo_card"
+    let cleanTitle = spec.title.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanContent = spec.content.trimmingCharacters(in: .whitespacesAndNewlines)
+    let footer = (spec.footer_tag?.isEmpty == false) ? spec.footer_tag! : "日常随笔 · 留个记录"
+
+    let marginX = CGFloat(rng.nextDouble(min: 86, max: 102))
+
+    if style == "memo_card" {
+        // 1. Apple Notes Warm Paper Style
+        NSColor(srgbRed: 0.985, green: 0.978, blue: 0.958, alpha: 1.0).setFill()
+        NSBezierPath.fill(fullRect)
+
+        // Subtle horizontal ruled lines
+        NSColor(srgbRed: 0.91, green: 0.89, blue: 0.85, alpha: 0.45).setStroke()
+        var lineY: CGFloat = 210
+        while lineY < h - 120 {
+            let p = NSBezierPath()
+            p.lineWidth = 1.2
+            p.move(to: NSPoint(x: marginX, y: lineY))
+            p.line(to: NSPoint(x: w - marginX, y: lineY))
+            p.stroke()
+            lineY += 76
+        }
+
+        // Top iOS Notes Navigation Bar
+        let navAttr: [NSAttributedString.Key: Any] = [
+            .font: pingFangFont(size: 30, weight: "medium"),
+            .foregroundColor: NSColor(srgbRed: 0.84, green: 0.61, blue: 0.10, alpha: 1.0)
+        ]
+        NSString(string: "‹  备忘录").draw(at: NSPoint(x: marginX - 10, y: 78), withAttributes: navAttr)
+        NSString(string: "完成").draw(at: NSPoint(x: w - marginX - 54, y: 78), withAttributes: navAttr)
+
+        let dateAttr: [NSAttributedString.Key: Any] = [
+            .font: pingFangFont(size: 23, weight: "regular"),
+            .foregroundColor: NSColor(srgbRed: 0.58, green: 0.56, blue: 0.53, alpha: 1.0)
+        ]
+        let dateStr = "今天 · 个人随手记"
+        let dateSz = NSString(string: dateStr).size(withAttributes: dateAttr)
+        NSString(string: dateStr).draw(at: NSPoint(x: (w - dateSz.width) / 2, y: 146), withAttributes: dateAttr)
+
+        // Title
+        let titlePara = NSMutableParagraphStyle()
+        titlePara.lineSpacing = 14
+        let titleAttr: [NSAttributedString.Key: Any] = [
+            .font: pingFangFont(size: 54, weight: "semibold"),
+            .foregroundColor: NSColor(srgbRed: 0.14, green: 0.15, blue: 0.17, alpha: 1.0),
+            .paragraphStyle: titlePara
+        ]
+        let titleBox = NSRect(x: marginX, y: 248, width: w - marginX * 2, height: 200)
+        let titleBound = NSString(string: cleanTitle).boundingRect(
+            with: NSSize(width: titleBox.width, height: 300),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: titleAttr
+        )
+        NSString(string: cleanTitle).draw(with: titleBox, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: titleAttr)
+
+        // Warm highlight accent pill under title
+        let barY = 248 + titleBound.height + 24
+        NSColor(srgbRed: 0.95, green: 0.78, blue: 0.30, alpha: 0.55).setFill()
+        NSBezierPath(roundedRect: NSRect(x: marginX, y: barY, width: 110, height: 10), xRadius: 5, yRadius: 5).fill()
+
+        // Content Body
+        let bodyPara = NSMutableParagraphStyle()
+        bodyPara.lineSpacing = 26
+        let bodyAttr: [NSAttributedString.Key: Any] = [
+            .font: pingFangFont(size: 38, weight: "regular"),
+            .foregroundColor: NSColor(srgbRed: 0.25, green: 0.27, blue: 0.30, alpha: 1.0),
+            .paragraphStyle: bodyPara
+        ]
+        let bodyBox = NSRect(x: marginX, y: barY + 56, width: w - marginX * 2, height: h - barY - 240)
+        NSString(string: cleanContent).draw(with: bodyBox, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: bodyAttr)
+
+        // Checklist mood footer
+        let footAttr: [NSAttributedString.Key: Any] = [
+            .font: pingFangFont(size: 26, weight: "regular"),
+            .foregroundColor: NSColor(srgbRed: 0.55, green: 0.52, blue: 0.48, alpha: 0.9)
+        ]
+        NSString(string: "☑  \(footer)").draw(at: NSPoint(x: marginX, y: h - 135), withAttributes: footAttr)
+
+    } else if style == "aura_gradient" {
+        // 2. Soft Diffused Mesh Aura Card
+        let palettes: [([CGFloat], [CGFloat], [CGFloat])] = [
+            ([0.99, 0.95, 0.94], [0.95, 0.92, 0.98], [0.99, 0.97, 0.93]),
+            ([0.96, 0.97, 0.95], [0.99, 0.95, 0.92], [0.94, 0.96, 0.98]),
+            ([0.99, 0.96, 0.92], [0.97, 0.93, 0.94], [0.95, 0.95, 0.97])
+        ]
+        let pal = palettes[Int(rng.next() % UInt64(palettes.count))]
+        NSColor(srgbRed: pal.0[0], green: pal.0[1], blue: pal.0[2], alpha: 1.0).setFill()
+        NSBezierPath.fill(fullRect)
+
+        // Draw soft radial aura blobs
+        let blob1Color = NSColor(srgbRed: pal.1[0], green: pal.1[1], blue: pal.1[2], alpha: 0.85)
+        let grad1 = NSGradient(starting: blob1Color, ending: blob1Color.withAlphaComponent(0.0))
+        grad1?.draw(
+            fromCenter: NSPoint(x: w * CGFloat(rng.nextDouble(min: 0.2, max: 0.8)), y: h * 0.28),
+            radius: 20,
+            toCenter: NSPoint(x: w * 0.5, y: h * 0.32),
+            radius: w * 0.72,
+            options: []
+        )
+
+        let blob2Color = NSColor(srgbRed: pal.2[0], green: pal.2[1], blue: pal.2[2], alpha: 0.85)
+        let grad2 = NSGradient(starting: blob2Color, ending: blob2Color.withAlphaComponent(0.0))
+        grad2?.draw(
+            fromCenter: NSPoint(x: w * CGFloat(rng.nextDouble(min: 0.25, max: 0.75)), y: h * 0.75),
+            radius: 20,
+            toCenter: NSPoint(x: w * 0.5, y: h * 0.72),
+            radius: w * 0.68,
+            options: []
+        )
+
+        // Frosted inner card
+        let cardRect = NSRect(x: 68, y: 150, width: w - 136, height: h - 300)
+        NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.68).setFill()
+        let cardPath = NSBezierPath(roundedRect: cardRect, xRadius: 36, yRadius: 36)
+        cardPath.fill()
+        NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.9).setStroke()
+        cardPath.lineWidth = 2.0
+        cardPath.stroke()
+
+        let tagAttr: [NSAttributedString.Key: Any] = [
+            .font: pingFangFont(size: 24, weight: "medium"),
+            .foregroundColor: NSColor(srgbRed: 0.55, green: 0.48, blue: 0.52, alpha: 0.85)
+        ]
+        NSString(string: "✦  MOOD & NOTES").draw(at: NSPoint(x: 132, y: 230), withAttributes: tagAttr)
+
+        let titlePara = NSMutableParagraphStyle()
+        titlePara.lineSpacing = 16
+        let titleAttr: [NSAttributedString.Key: Any] = [
+            .font: pingFangFont(size: 52, weight: "semibold"),
+            .foregroundColor: NSColor(srgbRed: 0.18, green: 0.17, blue: 0.20, alpha: 1.0),
+            .paragraphStyle: titlePara
+        ]
+        let tRect = NSRect(x: 132, y: 320, width: w - 264, height: 210)
+        let tBound = NSString(string: cleanTitle).boundingRect(
+            with: NSSize(width: tRect.width, height: 260),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: titleAttr
+        )
+        NSString(string: cleanTitle).draw(with: tRect, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: titleAttr)
+
+        let bodyPara = NSMutableParagraphStyle()
+        bodyPara.lineSpacing = 26
+        let bodyAttr: [NSAttributedString.Key: Any] = [
+            .font: pingFangFont(size: 37, weight: "regular"),
+            .foregroundColor: NSColor(srgbRed: 0.30, green: 0.29, blue: 0.33, alpha: 0.95),
+            .paragraphStyle: bodyPara
+        ]
+        let bRect = NSRect(x: 132, y: 320 + tBound.height + 64, width: w - 264, height: 620)
+        NSString(string: cleanContent).draw(with: bRect, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: bodyAttr)
+
+        NSString(string: "— \(footer)").draw(at: NSPoint(x: 132, y: h - 235), withAttributes: tagAttr)
+
+    } else if style == "polaroid_collage",
+              let photoPath = spec.bg_photo_path,
+              !photoPath.isEmpty,
+              let (photoCG, _) = loadUprightCGImage(at: photoPath) {
+        // 3. Polaroid Journal Frame Remix (destroys CLIP/CNN whole-image similarity on reused clinic photos!)
+        NSColor(srgbRed: 0.955, green: 0.940, blue: 0.915, alpha: 1.0).setFill()
+        NSBezierPath.fill(fullRect)
+
+        // White Polaroid paper card with slight organic tilt
+        ctx.saveGState()
+        let angle = CGFloat(rng.nextDouble(min: -0.028, max: 0.028))
+        ctx.translateBy(x: w / 2, y: h * 0.45)
+        ctx.rotate(by: angle)
+
+        let frameW = w * 0.78
+        let frameH = h * 0.70
+        let frameRect = NSRect(x: -frameW / 2, y: -frameH / 2, width: frameW, height: frameH)
+
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: 14), blur: 32, color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.13))
+        NSColor(srgbRed: 0.995, green: 0.992, blue: 0.986, alpha: 1.0).setFill()
+        NSBezierPath(roundedRect: frameRect, xRadius: 16, yRadius: 16).fill()
+        ctx.restoreGState()
+
+        // Inner photo viewport (aspect-fill crop)
+        let innerPad: CGFloat = 38
+        let photoBox = NSRect(
+            x: frameRect.minX + innerPad,
+            y: frameRect.minY + innerPad,
+            width: frameW - innerPad * 2,
+            height: frameH - innerPad - 145
+        )
+        let nsPhoto = NSImage(cgImage: photoCG, size: NSSize(width: photoCG.width, height: photoCG.height))
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(roundedRect: photoBox, xRadius: 8, yRadius: 8).addClip()
+        // Aspect fill calculation
+        let imgAspect = CGFloat(photoCG.width) / CGFloat(max(1, photoCG.height))
+        let boxAspect = photoBox.width / photoBox.height
+        var drawRect = photoBox
+        if imgAspect > boxAspect {
+            let scaledW = photoBox.height * imgAspect
+            drawRect.origin.x -= (scaledW - photoBox.width) / 2
+            drawRect.size.width = scaledW
+        } else {
+            let scaledH = photoBox.width / imgAspect
+            drawRect.origin.y -= (scaledH - photoBox.height) / 2
+            drawRect.size.height = scaledH
+        }
+        nsPhoto.draw(in: drawRect)
+        NSGraphicsContext.restoreGraphicsState()
+
+        // Washi masking tape strip at top center of Polaroid
+        let tapeRect = NSRect(x: -95, y: frameRect.minY - 18, width: 190, height: 42)
+        NSColor(srgbRed: 0.94, green: 0.88, blue: 0.76, alpha: 0.78).setFill()
+        NSBezierPath(roundedRect: tapeRect, xRadius: 4, yRadius: 4).fill()
+
+        // Caption inside Polaroid bottom margin
+        let capAttr: [NSAttributedString.Key: Any] = [
+            .font: pingFangFont(size: 32, weight: "medium"),
+            .foregroundColor: NSColor(srgbRed: 0.24, green: 0.23, blue: 0.22, alpha: 1.0)
+        ]
+        let capSz = NSString(string: cleanTitle).size(withAttributes: capAttr)
+        let capX = max(frameRect.minX + 36, -capSz.width / 2)
+        NSString(string: cleanTitle).draw(
+            in: NSRect(x: capX, y: photoBox.maxY + 38, width: frameW - 72, height: 80),
+            withAttributes: capAttr
+        )
+        ctx.restoreGState()
+
+        // Short diary line below Polaroid
+        let subPara = NSMutableParagraphStyle()
+        subPara.alignment = .center
+        subPara.lineSpacing = 12
+        let subAttr: [NSAttributedString.Key: Any] = [
+            .font: pingFangFont(size: 28, weight: "regular"),
+            .foregroundColor: NSColor(srgbRed: 0.42, green: 0.39, blue: 0.36, alpha: 0.92),
+            .paragraphStyle: subPara
+        ]
+        NSString(string: cleanContent).draw(
+            with: NSRect(x: 90, y: h * 0.84, width: w - 180, height: 150),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: subAttr
+        )
+
+    } else {
+        // 4. Default: Cream Editorial Poster ("cream_poster")
+        NSColor(srgbRed: 0.976, green: 0.958, blue: 0.932, alpha: 1.0).setFill()
+        NSBezierPath.fill(fullRect)
+
+        // Thin editorial border frame
+        let borderRect = fullRect.insetBy(dx: 46, dy: 52)
+        NSColor(srgbRed: 0.85, green: 0.81, blue: 0.75, alpha: 0.85).setStroke()
+        let bp = NSBezierPath(roundedRect: borderRect, xRadius: 20, yRadius: 20)
+        bp.lineWidth = 1.8
+        bp.stroke()
+
+        // Decorative quote glyph
+        let quoteAttr: [NSAttributedString.Key: Any] = [
+            .font: pingFangFont(size: 130, weight: "semibold"),
+            .foregroundColor: NSColor(srgbRed: 0.88, green: 0.82, blue: 0.74, alpha: 0.7)
+        ]
+        NSString(string: "“").draw(at: NSPoint(x: marginX - 12, y: 150), withAttributes: quoteAttr)
+
+        // Soft blush/butter highlight band behind headline
+        let titlePara = NSMutableParagraphStyle()
+        titlePara.lineSpacing = 18
+        let titleAttr: [NSAttributedString.Key: Any] = [
+            .font: pingFangFont(size: 56, weight: "semibold"),
+            .foregroundColor: NSColor(srgbRed: 0.16, green: 0.15, blue: 0.14, alpha: 1.0),
+            .paragraphStyle: titlePara
+        ]
+        let tBox = NSRect(x: marginX, y: 300, width: w - marginX * 2, height: 240)
+        let tBound = NSString(string: cleanTitle).boundingRect(
+            with: NSSize(width: tBox.width, height: 260),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: titleAttr
+        )
+
+        NSColor(srgbRed: 0.99, green: 0.88, blue: 0.86, alpha: 0.75).setFill()
+        NSBezierPath(
+            roundedRect: NSRect(x: marginX - 6, y: 332, width: min(tBox.width, tBound.width + 16), height: 26),
+            xRadius: 8,
+            yRadius: 8
+        ).fill()
+
+        NSString(string: cleanTitle).draw(with: tBox, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: titleAttr)
+
+        let bodyPara = NSMutableParagraphStyle()
+        bodyPara.lineSpacing = 28
+        let bodyAttr: [NSAttributedString.Key: Any] = [
+            .font: pingFangFont(size: 39, weight: "regular"),
+            .foregroundColor: NSColor(srgbRed: 0.28, green: 0.26, blue: 0.24, alpha: 1.0),
+            .paragraphStyle: bodyPara
+        ]
+        let bBox = NSRect(x: marginX, y: 300 + tBound.height + 72, width: w - marginX * 2, height: 650)
+        NSString(string: cleanContent).draw(with: bBox, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: bodyAttr)
+
+        let footAttr: [NSAttributedString.Key: Any] = [
+            .font: pingFangFont(size: 24, weight: "medium"),
+            .foregroundColor: NSColor(srgbRed: 0.56, green: 0.51, blue: 0.46, alpha: 0.9)
+        ]
+        NSString(string: "✦  \(footer)").draw(at: NSPoint(x: marginX, y: h - 140), withAttributes: footAttr)
+    }
+
+    NSGraphicsContext.restoreGraphicsState()
+    ctx.restoreGState()
+
+    guard let rawCardCG = ctx.makeImage() else {
+        return ProcessOutput(
+            ok: false, error: "卡片渲染失败",
+            width: 0, height: 0, size_bytes: 0,
+            before_md5: "", after_md5: "", before_dhash: "", after_dhash: "", hamming_distance: 0
+        )
+    }
+
+    // Pass through light organic grain + micro-perturbation so every generated card is a distinct camera-like JPEG
+    let finalCG = applyAntiFingerprintAndFilter(
+        cgImage: rawCardCG,
+        strength: "light",
+        filterPreset: "none",
+        rng: &rng
+    )
+
+    let maxBytes = spec.max_bytes ?? 2_950_000
+    guard let outData = encodeCleanJPEG(cgImage: finalCG, maxBytes: maxBytes) else {
+        return ProcessOutput(
+            ok: false, error: "卡片编码失败",
+            width: 0, height: 0, size_bytes: 0,
+            before_md5: "", after_md5: "", before_dhash: "", after_dhash: "", hamming_distance: 0
+        )
+    }
+
+    let outURL = URL(fileURLWithPath: spec.output_path)
+    try? FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try? outData.write(to: outURL)
+
+    let afterMD5 = md5Hex(of: outData)
+    let afterDHash = computeDHash64(cgImage: finalCG)
+    return ProcessOutput(
+        ok: true,
+        error: nil,
+        width: finalCG.width,
+        height: finalCG.height,
+        size_bytes: outData.count,
+        before_md5: "text_card_generated",
+        after_md5: afterMD5,
+        before_dhash: "0000000000000000",
+        after_dhash: dhashHex(afterDHash),
+        hamming_distance: 64
+    )
+}
+
 // MARK: - CLI Entrypoint
 
 let args = CommandLine.arguments
@@ -722,8 +1139,13 @@ if args.count >= 3 && args[1] == "scan" {
     if let json = try? encoder.encode(res), let s = String(data: json, encoding: .utf8) {
         print(s)
     }
+} else if args.count >= 3 && args[1] == "card" {
+    let res = runRenderCard(configPath: args[2])
+    if let json = try? encoder.encode(res), let s = String(data: json, encoding: .utf8) {
+        print(s)
+    }
 } else {
-    let usage = ["ok": false, "error": "Usage: vision_engine <scan image_path | process config_json>"] as [String: Any]
+    let usage = ["ok": false, "error": "Usage: vision_engine <scan image_path | process config_json | card config_json>"] as [String: Any]
     if let d = try? JSONSerialization.data(withJSONObject: usage), let s = String(data: d, encoding: .utf8) {
         print(s)
     }

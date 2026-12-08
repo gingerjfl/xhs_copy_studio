@@ -201,6 +201,22 @@
       <!-- Thumbnail Strip -->
       <div id="thumbStrip" class="thumb-strip" hidden></div>
 
+      <!-- High-Survival Text Card / Polaroid Generator Bar -->
+      <div class="card-gen-bar">
+        <div class="label-row">
+          <label for="cardStyleSelect">📝 无原图 / 旧图总被删？一键生成高存活中文文字卡配图（零 # 乱码）</label>
+        </div>
+        <div class="card-gen-controls">
+          <select id="cardStyleSelect">
+            <option value="memo_card" selected>📱 苹果备忘录风（实测极高存活 · 原生日常感）</option>
+            <option value="cream_poster">📜 奶油杂志大字报（高点击爆款封面感）</option>
+            <option value="aura_gradient">🫧 弥散柔光呼吸卡（适合媄珀润/美学随笔）</option>
+            <option value="polaroid_collage">📸 实拍图转拍立得手记（嵌入当前图 · 破深度同图查重）</option>
+          </select>
+          <button id="btnGenerateCard" class="btn btn-secondary btn-sm" type="button">✨ 生成文字卡配图</button>
+        </div>
+      </div>
+
       <!-- Controls -->
       <div class="img-controls-grid">
         <div class="form-group compact">
@@ -356,13 +372,19 @@
           <strong id="auditSelectedCountText">全选当前列表 (已选 0 条)</strong>
         </label>
         <div class="audit-batch-right">
-          <span>重导备注批次号：</span>
-          <input id="auditRemarkInput" type="text" value="12.8被删优化重导" style="width:165px" placeholder="如：12.8被删优化重导" />
-          <select id="auditTargetGroupSelect">
+          <span>配图重制：</span>
+          <select id="auditImageModeSelect" style="width:235px">
+            <option value="text_card" selected>📝 转为中文文字卡（破旧图拉黑·推荐）</option>
+            <option value="polaroid_collage">📸 旧图转拍立得手记卡（破整图查重）</option>
+            <option value="stealth_photo">🛡️ 保留原实拍图（OCR打码+换哈希）</option>
+          </select>
+          <span>备注批次：</span>
+          <input id="auditRemarkInput" type="text" value="12.8文字卡高活版" style="width:145px" placeholder="如：12.8文字卡高活版" />
+          <select id="auditTargetGroupSelect" hidden>
             <option value="">默认图文分组</option>
           </select>
           <button id="btnBatchReimport" class="btn btn-primary btn-sm" type="button">
-            ⚡ 一键批量隐晦优化并重新导入素材列表
+            ⚡ 一键批量优化并重新导入素材列表
           </button>
         </div>
       </div>

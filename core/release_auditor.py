@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 import httpx
 
 from .copy_rewriter import diagnose_note, rewrite_full_note
-from .image_processor import process_image_stealth, scan_image_ocr
+from .image_processor import process_image_stealth, render_text_card_image, scan_image_ocr
 from .platform_client import XhsPlatformClient
 from .risk_lexicon import (
     DEFAULT_IMAGE_SENSITIVE_KEYWORDS,
@@ -101,11 +101,13 @@ async def check_single_xhs_link(
             parsed_u = urlparse(final_url)
             path = parsed_u.path.rstrip("/")
 
-            # 0. 区分小红书访问过快触发的滑块/频控拦截，避免误判为笔记被删
+            # 0. 区分小红书访问过快触发的滑块/频控拦截(含 300011)，避免误判为笔记被删
             if (
                 resp.status_code in (429, 461, 403)
                 or "captcha" in lower_final
                 or "website-login/verify" in lower_final
+                or "website-login/error" in lower_final
+                or "error_code=300011" in lower_final
                 or "sec_verify" in lower_final
             ):
                 return {
@@ -439,6 +441,7 @@ async def batch_optimize_and_reimport(
     mask_style: str = "frosted_blur",
     anti_dup_strength: str = "strong",
     filter_preset: str = "warm_clean",
+    image_mode: str = "text_card",  # "text_card" | "polaroid_collage" | "stealth_photo"
 ) -> Dict[str, Any]:
     """
     对勾选的多条被删/高危素材执行全自动批量隐晦改写 + 话题精简 + 原图 OCR 打码与强力去指纹 -> 重新导入『素材列表』。
@@ -454,11 +457,11 @@ async def batch_optimize_and_reimport(
             orig_topics = item.get("topics") or []
             orig_urls = item.get("urls") or []
 
-            if not orig_urls:
+            if not orig_urls and image_mode != "text_card":
                 results.append({
                     "ok": False,
                     "orig_title": orig_title,
-                    "error": "该记录未找到关联原图 URL，无法重新导入图文素材库",
+                    "error": "该记录未找到关联原图 URL（可切换为『转为小红书中文文字卡』模式直接生成新图重导）",
                 })
                 continue
 
@@ -491,29 +494,54 @@ async def batch_optimize_and_reimport(
                 new_content = chosen_v["content"]
                 new_topics = rw["topic_optimization"]["final_topics"]
 
-                # 2. 下载原图 -> Vision OCR 自动识敏遮挡 -> 强力破除 MD5/dHash 指纹
+                # 2. 按配图策略生成防封图片（纯中文文字卡 / 拍立得画框重塑 / 原图 OCR 柔焦打码+破指纹）
                 processed_local_paths: List[str] = []
                 total_masked_boxes = 0
+                card_styles_cycle = ["memo_card", "cream_poster", "aura_gradient"]
 
-                for img_i, u in enumerate(orig_urls[:8]):
-                    resp = await img_hc.get(str(u))
-                    resp.raise_for_status()
-                    in_p = Path(tempfile.gettempdir()) / f"xhs_batch_in_{uuid.uuid4().hex[:10]}_{img_i}.jpg"
-                    out_p = Path(tempfile.gettempdir()) / f"xhs_batch_out_{uuid.uuid4().hex[:10]}_{img_i}.jpg"
-                    tmp_files.extend([in_p, out_p])
-                    in_p.write_bytes(resp.content)
-
-                    scan_res = await scan_image_ocr(str(in_p), sensitive_keywords=ocr_kws)
-                    proc_res = await process_image_stealth(
-                        input_path=str(in_p),
-                        output_path=str(out_p),
-                        boxes=scan_res["boxes"],
-                        anti_dup_strength=anti_dup_strength,
-                        filter_preset=filter_preset,
-                        mask_style=mask_style,
+                if image_mode == "text_card":
+                    card_p = Path(tempfile.gettempdir()) / f"xhs_batch_card_{uuid.uuid4().hex[:10]}.jpg"
+                    tmp_files.append(card_p)
+                    await render_text_card_image(
+                        output_path=str(card_p),
+                        title=new_title,
+                        content=new_content,
+                        card_style=card_styles_cycle[idx % len(card_styles_cycle)],
                     )
-                    total_masked_boxes += proc_res.get("masked_box_count", 0)
-                    processed_local_paths.append(str(out_p))
+                    processed_local_paths.append(str(card_p))
+                else:
+                    for img_i, u in enumerate(orig_urls[:8]):
+                        resp = await img_hc.get(str(u))
+                        resp.raise_for_status()
+                        in_p = Path(tempfile.gettempdir()) / f"xhs_batch_in_{uuid.uuid4().hex[:10]}_{img_i}.jpg"
+                        out_p = Path(tempfile.gettempdir()) / f"xhs_batch_out_{uuid.uuid4().hex[:10]}_{img_i}.jpg"
+                        tmp_files.extend([in_p, out_p])
+                        in_p.write_bytes(resp.content)
+
+                        scan_res = await scan_image_ocr(str(in_p), sensitive_keywords=ocr_kws)
+                        proc_res = await process_image_stealth(
+                            input_path=str(in_p),
+                            output_path=str(out_p),
+                            boxes=scan_res["boxes"],
+                            anti_dup_strength=anti_dup_strength,
+                            filter_preset=filter_preset,
+                            mask_style=mask_style,
+                        )
+                        total_masked_boxes += proc_res.get("masked_box_count", 0)
+
+                        if image_mode == "polaroid_collage":
+                            pol_p = Path(tempfile.gettempdir()) / f"xhs_batch_pol_{uuid.uuid4().hex[:10]}_{img_i}.jpg"
+                            tmp_files.append(pol_p)
+                            await render_text_card_image(
+                                output_path=str(pol_p),
+                                title=new_title,
+                                content=new_content,
+                                card_style="polaroid_collage",
+                                bg_photo_path=str(out_p),
+                            )
+                            processed_local_paths.append(str(pol_p))
+                        else:
+                            processed_local_paths.append(str(out_p))
 
                 # 3. 直传阿里云香港 OSS 并写入 47.76.171.125『素材列表』
                 # 注意：平台通过『备注 (remark)』精确匹配筛选批次（如 12.7铜雀台 / 12.8被删优化重导），因此保持同一批次备注名统一

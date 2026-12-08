@@ -362,6 +362,12 @@ async function reprocessActiveImage(newSeed = false) {
   const img = state.images[state.activeImageIdx];
   if (!img) return;
 
+  // 若当前选中的是生成的文字卡片，点“换组图像指纹”直接重新随机渲染一张新指纹卡片
+  if (img.params && img.params.is_generated_card) {
+    await generateTextCardImage(true);
+    return;
+  }
+
   try {
     const data = await apiJson("/api/images/reprocess", {
       method: "POST",
@@ -379,6 +385,65 @@ async function reprocessActiveImage(newSeed = false) {
     renderImageStudio();
   } catch (err) {
     showToast(`重绘失败: ${err.message}`);
+  }
+}
+
+async function generateTextCardImage(replaceActive = false) {
+  let title = $("finalTitle").value.trim() || $("rawTitle").value.trim();
+  let content = $("finalContent").value.trim() || $("rawContent").value.trim();
+
+  if (!title && !content) {
+    showToast("请先输入文案并点击「一键生成隐晦文案」，再生成文字卡片图");
+    return;
+  }
+
+  const cardStyle = $("cardStyleSelect").value;
+  let sourceImageId = "";
+  if (cardStyle === "polaroid_collage") {
+    const firstPhoto = state.images.find((im) => !(im.params && im.params.is_generated_card)) || state.images[state.activeImageIdx];
+    if (!firstPhoto) {
+      showToast("「拍立得手记重塑」需要先上传或从素材库导入 1 张实拍图");
+      return;
+    }
+    sourceImageId = firstPhoto.image_id;
+  }
+
+  const btn = $("btnGenerateCard");
+  const origTxt = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "⏳ 生成中...";
+
+  try {
+    const data = await apiJson("/api/images/generate-card", {
+      method: "POST",
+      body: JSON.stringify({
+        title,
+        content,
+        card_style: cardStyle,
+        source_image_id: sourceImageId,
+      }),
+    });
+
+    if (replaceActive && state.images[state.activeImageIdx]) {
+      state.images[state.activeImageIdx] = data.image;
+    } else {
+      if (state.images.length >= 8) {
+        state.images[state.activeImageIdx] = data.image;
+      } else {
+        state.images.push(data.image);
+        state.activeImageIdx = state.images.length - 1;
+      }
+    }
+    state.viewMode = "processed";
+    $("tabViewProcessed").classList.add("active");
+    $("tabViewBoxes").classList.remove("active");
+    renderImageStudio();
+    showToast("✨ 已生成小红书高存活中文卡片配图（清晰无乱码 · 全新独立指纹）");
+  } catch (err) {
+    showToast(`生成文字卡失败: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origTxt;
   }
 }
 
@@ -867,6 +932,7 @@ async function executeBatchReimport(itemsToProcess) {
 
   try {
     const batchRemark = ($("auditRemarkInput") && $("auditRemarkInput").value.trim()) || "被删优化重导";
+    const imageMode = ($("auditImageModeSelect") && $("auditImageModeSelect").value) || "text_card";
     const res = await apiJson("/api/platform/batch-reimport", {
       method: "POST",
       body: JSON.stringify({
@@ -876,6 +942,7 @@ async function executeBatchReimport(itemsToProcess) {
         length_mode: $("lengthMode").value,
         max_topics: Number($("maxTopics").value),
         mask_style: $("maskStyleSelect").value,
+        image_mode: imageMode,
       }),
     });
 
@@ -1094,6 +1161,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     await reprocessActiveImage(true);
     showToast("🔄 已生成全新 MD5 与感知哈希指纹");
   });
+  $("btnGenerateCard").addEventListener("click", () => generateTextCardImage(false));
 
   $("btnClearCustomBoxes").addEventListener("click", async () => {
     const active = state.images[state.activeImageIdx];

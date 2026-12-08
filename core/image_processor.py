@@ -412,3 +412,163 @@ async def process_image_stealth(
     res["seed"] = actual_seed
     res["masked_box_count"] = len(active_boxes)
     return res
+
+
+def _render_card_with_pillow(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Windows / Linux 跨平台 Pillow 中文文字卡片渲染回退实现。"""
+    from PIL import Image, ImageDraw, ImageFont
+
+    rng = random.Random(cfg.get("seed") or int(uuid.uuid4().int & 0xFFFFFFFF))
+    w = 1080 - rng.randint(0, 7)
+    h = 1440 - rng.randint(0, 9)
+    style = cfg.get("card_style") or "memo_card"
+
+    bg = (251, 249, 244) if style == "memo_card" else ((249, 242, 244) if style == "aura_gradient" else (249, 244, 237))
+    im = Image.new("RGB", (w, h), bg)
+    draw = ImageDraw.Draw(im)
+
+    # 尝试加载常见中文字体（Windows 微软雅黑 / Linux Noto Sans CJK）
+    font_candidates = [
+        "C:/Windows/Fonts/msyhbd.ttc",
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/simhei.ttf",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    ]
+    title_font = None
+    body_font = None
+    small_font = None
+    for fp in font_candidates:
+        if os.path.exists(fp):
+            try:
+                title_font = ImageFont.truetype(fp, 52)
+                body_font = ImageFont.truetype(fp, 37)
+                small_font = ImageFont.truetype(fp, 24)
+                break
+            except Exception:
+                continue
+    if title_font is None:
+        title_font = ImageFont.load_default()
+        body_font = ImageFont.load_default()
+        small_font = ImageFont.load_default()
+
+    margin_x = 92
+    if style == "memo_card":
+        for ly in range(210, h - 120, 76):
+            draw.line([(margin_x, ly), (w - margin_x, ly)], fill=(232, 227, 217), width=1)
+        draw.text((margin_x, 82), "< 备忘录", fill=(214, 155, 26), font=small_font)
+    else:
+        draw.rounded_rectangle((46, 52, w - 46, h - 52), radius=20, outline=(217, 207, 192), width=2)
+
+    def _wrap_lines(txt: str, max_chars: int) -> List[str]:
+        out: List[str] = []
+        for para in (txt or "").splitlines():
+            p = para.strip()
+            while len(p) > max_chars:
+                out.append(p[:max_chars])
+                p = p[max_chars:]
+            if p:
+                out.append(p)
+        return out
+
+    y_cur = 250
+    for line in _wrap_lines(cfg.get("title", ""), 16):
+        draw.text((margin_x, y_cur), line, fill=(32, 35, 40), font=title_font)
+        y_cur += 72
+
+    y_cur += 36
+    draw.rounded_rectangle((margin_x, y_cur - 18, margin_x + 110, y_cur - 8), radius=5, fill=(242, 199, 77))
+    y_cur += 28
+
+    for line in _wrap_lines(cfg.get("content", ""), 23):
+        draw.text((margin_x, y_cur), line, fill=(66, 70, 76), font=body_font)
+        y_cur += 64
+
+    footer = cfg.get("footer_tag") or "日常随笔 · 留个记录"
+    draw.text((margin_x, h - 135), f"✦ {footer}", fill=(140, 132, 122), font=small_font)
+
+    buf = io.BytesIO()
+    im.save(buf, format="JPEG", quality=90, optimize=True)
+    out_bytes = buf.getvalue()
+    out_p = Path(cfg["output_path"])
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    out_p.write_bytes(out_bytes)
+
+    after_md5 = hashlib.md5(out_bytes).hexdigest()
+    after_dh = _pil_compute_dhash(im)
+    return {
+        "ok": True,
+        "width": w,
+        "height": h,
+        "size_bytes": len(out_bytes),
+        "before_md5": "text_card_generated",
+        "after_md5": after_md5,
+        "before_dhash": "0000000000000000",
+        "after_dhash": f"{after_dh:016x}",
+        "hamming_distance": 64,
+    }
+
+
+async def render_text_card_image(
+    output_path: str,
+    title: str,
+    content: str,
+    card_style: str = "memo_card",
+    footer_tag: str = "日常随笔 · 留个记录",
+    bg_photo_path: Optional[str] = None,
+    seed: Optional[int] = None,
+    max_bytes: int = 2_950_000,
+) -> Dict[str, Any]:
+    """
+    生成小红书原生感高存活文字卡片图 / 拍立得画框重塑图（100% 苹方/雅黑清晰中文，零 # 乱码，彻底绕开旧实拍图 CLIP 查重）：
+    - memo_card: 苹果备忘录风
+    - cream_poster: 奶油杂志大字报风
+    - aura_gradient: 弥散柔光呼吸卡风
+    - polaroid_collage: 实拍图拍立得手记重塑（嵌入已打码原图，彻底打散整图深度特征）
+    """
+    actual_seed = seed if seed is not None else random.randint(100_000, 9_999_999_999)
+    if card_style == "random_mix":
+        card_style = random.choice(["memo_card", "cream_poster", "aura_gradient"])
+
+    cfg = {
+        "output_path": str(output_path),
+        "card_style": card_style,
+        "title": title,
+        "content": content,
+        "footer_tag": footer_tag,
+        "bg_photo_path": str(bg_photo_path) if bg_photo_path else "",
+        "seed": actual_seed,
+        "max_bytes": max_bytes,
+    }
+
+    bin_file = ensure_vision_binary()
+    if bin_file is not None:
+        tmp_cfg = Path(tempfile.gettempdir()) / f"xhs_card_cfg_{uuid.uuid4().hex}.json"
+        try:
+            tmp_cfg.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+            proc = await asyncio.create_subprocess_exec(
+                str(bin_file),
+                "card",
+                str(tmp_cfg),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, stderr = await proc.communicate()
+            if proc.returncode != 0:
+                raise RuntimeError(f"vision_engine card 失败: {stderr.decode('utf-8', errors='ignore')}")
+            res = json.loads(stdout.decode("utf-8"))
+            if not res.get("ok"):
+                raise RuntimeError(res.get("error") or "文字卡片渲染失败")
+        finally:
+            if tmp_cfg.exists():
+                try:
+                    os.remove(tmp_cfg)
+                except OSError:
+                    pass
+    else:
+        res = await asyncio.to_thread(_render_card_with_pillow, cfg)
+
+    res["seed"] = actual_seed
+    res["card_style"] = card_style
+    res["masked_box_count"] = 0
+    return res

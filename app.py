@@ -22,8 +22,20 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from core.copy_rewriter import diagnose_note, parse_raw_topics, rewrite_full_note
-from core.image_processor import ensure_vision_binary, process_image_stealth, scan_image_ocr
+from core.copy_rewriter import (
+    diagnose_note,
+    enforce_content_limit,
+    enforce_title_limit,
+    parse_raw_topics,
+    rewrite_full_note,
+    sanitize_text_deterministic,
+)
+from core.image_processor import (
+    ensure_vision_binary,
+    process_image_stealth,
+    render_text_card_image,
+    scan_image_ocr,
+)
 from core.platform_client import XhsPlatformClient
 from core.release_auditor import audit_published_works, batch_optimize_and_reimport
 from core.risk_lexicon import (
@@ -351,6 +363,82 @@ async def api_reprocess_image(request: Request) -> JSONResponse:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
 
 
+async def api_generate_text_card(request: Request) -> JSONResponse:
+    try:
+        body = await request.json()
+        raw_t = str(body.get("title") or "").strip()
+        raw_c = str(body.get("content") or "").strip()
+        card_style = str(body.get("card_style") or "memo_card")
+        footer_tag = str(body.get("footer_tag") or "日常随笔 · 留个记录").strip()
+        source_image_id = str(body.get("source_image_id") or "").strip()
+
+        if not raw_t and not raw_c:
+            return JSONResponse({"ok": False, "error": "请先生成或填写隐晦文案，再生成文字卡片图"}, status_code=400)
+
+        # 确保印到图片上的文字 100% 经过去敏与去部位清洗，绝不在画面中留下任何 OCR 高危字眼
+        clean_t = enforce_title_limit(sanitize_text_deterministic(raw_t, 0, strip_anatomy=True)[0])
+        clean_c = enforce_content_limit(sanitize_text_deterministic(raw_c, 1, strip_anatomy=True)[0])
+
+        bg_photo_path = None
+        if card_style == "polaroid_collage":
+            if not source_image_id:
+                return JSONResponse(
+                    {"ok": False, "error": "「拍立得手记重塑」需要先上传或导入至少 1 张实拍图作为内嵌底图"},
+                    status_code=400,
+                )
+            src_meta = load_image_meta(source_image_id)
+            bg_photo_path = src_meta["out_path"]
+
+        image_id = uuid.uuid4().hex[:12]
+        out_path = OUTPUT_DIR / f"{image_id}_card.jpg"
+        orig_path = UPLOAD_DIR / f"{image_id}_card_src.jpg"
+
+        proc_res = await render_text_card_image(
+            output_path=str(out_path),
+            title=clean_t or "今日份小记录",
+            content=clean_c or clean_t,
+            card_style=card_style,
+            footer_tag=footer_tag,
+            bg_photo_path=bg_photo_path,
+        )
+        # 复制一份作为原图底稿供界面框选预览兼容
+        orig_path.write_bytes(out_path.read_bytes())
+
+        ts = int(time.time() * 1000)
+        record = {
+            "image_id": image_id,
+            "filename": f"{proc_res.get('card_style', card_style)}.jpg",
+            "orig_path": str(orig_path),
+            "out_path": str(out_path),
+            "orig_url": f"/media/uploads/{orig_path.name}?v={ts}",
+            "processed_url": f"/media/outputs/{out_path.name}?v={ts}",
+            "scan": {
+                "ok": True,
+                "width": proc_res["width"],
+                "height": proc_res["height"],
+                "size_bytes": proc_res["size_bytes"],
+                "md5": proc_res["after_md5"],
+                "dhash": proc_res["after_dhash"],
+                "sensitive_count": 0,
+                "boxes": [],
+            },
+            "process": proc_res,
+            "params": {
+                "anti_dup_strength": "light",
+                "filter_preset": "none",
+                "mask_style": "frosted_blur",
+                "sticker_text": "✨",
+                "is_generated_card": True,
+                "card_style": proc_res.get("card_style", card_style),
+            },
+        }
+        save_image_meta(image_id, record)
+        return JSONResponse({"ok": True, "image": record})
+    except Exception as exc:
+        traceback.print_exc()
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+
+
 async def api_export_zip(request: Request) -> Response:
     try:
         body = await request.json()
@@ -499,6 +587,7 @@ async def api_platform_batch_reimport(request: Request) -> JSONResponse:
         length_mode = str(body.get("length_mode") or "ultra_short")
         max_topics = int(body.get("max_topics") or 3)
         mask_style = str(body.get("mask_style") or "frosted_blur")
+        image_mode = str(body.get("image_mode") or "text_card")
 
         client = sync_platform_client()
         settings = load_settings()
@@ -513,6 +602,7 @@ async def api_platform_batch_reimport(request: Request) -> JSONResponse:
             mask_style=mask_style,
             anti_dup_strength="strong",
             filter_preset="warm_clean",
+            image_mode=image_mode,
         )
         return JSONResponse(res)
     except Exception as exc:
@@ -529,6 +619,7 @@ routes = [
     Route("/api/images/upload", api_upload_images, methods=["POST"]),
     Route("/api/images/import-urls", api_import_image_urls, methods=["POST"]),
     Route("/api/images/reprocess", api_reprocess_image, methods=["POST"]),
+    Route("/api/images/generate-card", api_generate_text_card, methods=["POST"]),
     Route("/api/export/zip", api_export_zip, methods=["POST"]),
     Route("/api/platform/groups", api_platform_groups, methods=["GET"]),
     Route("/api/platform/groups", api_platform_create_group, methods=["POST"]),
