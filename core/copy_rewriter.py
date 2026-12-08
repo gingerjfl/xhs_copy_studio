@@ -105,26 +105,54 @@ def detect_theme(title: str, content: str, topics: List[str]) -> str:
     return "general"
 
 
+def normalize_protected_topic(
+    topic: str,
+    protected_keywords: List[str],
+    pinned_topics: Optional[List[str]] = None,
+) -> Optional[str]:
+    """
+    判断话题是否属于核心必保话题，若是则返回标准化后的干净核心话题名；否则返回 None。
+    - 精确匹配白名单词（如 重庆铜雀台、MF骨相高光支架、媄珀润）；
+    - 允许『重庆铜雀台 + 医生名』（如 重庆铜雀台朱芯、重庆铜雀台梁海彬）；
+    - 将『分享MF骨相高光支架』等冗余前缀变体自动归一为标准主词『MF骨相高光支架』；
+    - 拒绝『*怎么弄 / *到底怎么样 / *整形 / *医院』等高危问答或医疗后缀变体。
+    """
+    if pinned_topics and topic in pinned_topics:
+        return topic
+    t_clean = topic.strip().lstrip("#")
+    if not t_clean:
+        return None
+    if any(suf in t_clean for suf in RISKY_QA_TOPIC_SUFFIXES):
+        return None
+    if any(med in t_clean for med in ["整形", "医院", "门诊", "玻尿酸", "微调", "填充"]):
+        return None
+
+    clean_kws = [kw.strip().lstrip("#") for kw in protected_keywords if kw.strip().lstrip("#")]
+    # 1. 精确匹配
+    for k in clean_kws:
+        if t_clean.lower() == k.lower():
+            return t_clean
+
+    # 2. 机构名 + 医生名组合（如 #重庆铜雀台朱芯 / #重庆铜雀台梁海彬）
+    if (t_clean.startswith("重庆铜雀台") or t_clean.startswith("铜雀台")) and len(t_clean) <= 10:
+        for k in clean_kws:
+            if k not in ("重庆铜雀台", "铜雀台") and k.lower() in t_clean.lower():
+                return t_clean
+
+    # 3. 冗余前后缀包裹的核心品项词（如 #分享MF骨相高光支架 -> 归一为 MF骨相高光支架）
+    for k in sorted(clean_kws, key=len, reverse=True):
+        if len(k) >= 3 and k.lower() in t_clean.lower() and len(t_clean) <= len(k) + 4:
+            return k
+
+    return None
+
+
 def is_protected_topic(
     topic: str,
     protected_keywords: List[str],
     pinned_topics: Optional[List[str]] = None,
 ) -> bool:
-    if pinned_topics and topic in pinned_topics:
-        return True
-    t_clean = topic.strip().lstrip("#")
-    # 带有问答营销导流尾缀（如 #MF骨相高光支架到底怎么样）或带“整形/医院”字样的变体不纳入保护，防止拖累存活率
-    if any(suf in t_clean for suf in RISKY_QA_TOPIC_SUFFIXES):
-        return False
-    if any(med in t_clean for med in ["整形", "医院", "门诊", "玻尿酸"]):
-        return False
-
-    t_lower = t_clean.lower()
-    for kw in protected_keywords:
-        k = kw.strip().lstrip("#")
-        if k and k.lower() in t_lower:
-            return True
-    return False
+    return normalize_protected_topic(topic, protected_keywords, pinned_topics) is not None
 
 
 def is_high_risk_topic(topic: str, blacklist: List[str]) -> Tuple[bool, str]:
@@ -332,8 +360,12 @@ def optimize_topics(
         if tag in excluded:
             removed.append({"topic": tag, "reason": "手动取消保留"})
             continue
-        if is_protected_topic(tag, p_keywords, list(pinned)):
-            raw_important.append(tag)
+        norm_prot = normalize_protected_topic(tag, p_keywords, list(pinned))
+        if norm_prot is not None:
+            if norm_prot not in raw_important:
+                raw_important.append(norm_prot)
+            elif norm_prot != tag:
+                removed.append({"topic": tag, "reason": f"已归一化合并至核心主词 #{norm_prot}"})
             continue
         is_bad, bad_reason = is_high_risk_topic(tag, b_topics)
         if is_bad:
