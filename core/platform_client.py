@@ -144,6 +144,14 @@ class XhsPlatformClient:
         for row in rows:
             if not isinstance(row, dict):
                 continue
+            if material_group not in (-1, None, "", "-1"):
+                if str(row.get("material_group") or "") != str(material_group):
+                    continue
+            if keyword.strip():
+                kw_low = keyword.strip().lower()
+                t_str = f"{row.get('title') or ''} {row.get('content') or ''}".lower()
+                if kw_low not in t_str:
+                    continue
             raw_url = row.get("url") or ""
             urls: List[str] = []
             if isinstance(raw_url, list):
