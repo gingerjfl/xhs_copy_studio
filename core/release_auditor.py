@@ -266,7 +266,11 @@ async def audit_published_works(
 
         urls = r["urls"] or (matched_lib["urls"] if matched_lib else [])
         topics = r["topics"] or (matched_lib["topics"] if matched_lib else [])
-        group_name = matched_lib["material_group_name"] if matched_lib else ""
+        group_name = (
+            (matched_lib.get("remark") or matched_lib.get("material_group_name") or "")
+            if matched_lib
+            else ""
+        )
         material_group_id = matched_lib["material_group"] if matched_lib else None
         library_id = matched_lib["id"] if matched_lib else None
 
@@ -512,12 +516,13 @@ async def batch_optimize_and_reimport(
                     processed_local_paths.append(str(out_p))
 
                 # 3. 直传阿里云香港 OSS 并写入 47.76.171.125『素材列表』
+                # 注意：平台通过『备注 (remark)』精确匹配筛选批次（如 12.7铜雀台 / 12.8被删优化重导），因此保持同一批次备注名统一
                 target_grp = (
                     target_material_group
                     if target_material_group not in (None, "", -1, "-1", 0, "0")
                     else item.get("material_group")
                 )
-                note_remark = f"{remark_prefix} (原:{orig_title[:8]})".strip()
+                note_remark = (remark_prefix or "被删优化重导").strip()
 
                 pub_res = await platform_client.publish_image_text_material(
                     title=new_title,

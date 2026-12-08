@@ -866,12 +866,13 @@ async function executeBatchReimport(itemsToProcess) {
   resBox.innerHTML = `⏳ 正在执行全自动流水线（文案隐晦改写 ➜ 话题保核删危 ➜ Vision OCR 原图打码 & 强力破指纹 ➜ 上传阿里云 OSS & 写入素材列表），共 ${itemsToProcess.length} 条...`;
 
   try {
+    const batchRemark = ($("auditRemarkInput") && $("auditRemarkInput").value.trim()) || "被删优化重导";
     const res = await apiJson("/api/platform/batch-reimport", {
       method: "POST",
       body: JSON.stringify({
         items: itemsToProcess,
         material_group: $("auditTargetGroupSelect").value || null,
-        remark_prefix: "被删优化重导",
+        remark_prefix: batchRemark,
         length_mode: $("lengthMode").value,
         max_topics: Number($("maxTopics").value),
         mask_style: $("maskStyleSelect").value,
@@ -1155,23 +1156,25 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
     renderAuditList();
   });
-  $("btnAuditNewGroup").addEventListener("click", async () => {
-    const name = prompt("请输入用于存放「被删/高危优化后素材」的新分组名（例如：12.8被删优化重导）：");
-    if (!name || !name.trim()) return;
-    try {
-      const res = await apiJson("/api/platform/groups", {
-        method: "POST",
-        body: JSON.stringify({ name: name.trim() }),
-      });
-      await refreshPlatformGroups();
-      if (res.created && res.created.id) {
-        $("auditTargetGroupSelect").value = String(res.created.id);
+  if ($("btnAuditNewGroup")) {
+    $("btnAuditNewGroup").addEventListener("click", async () => {
+      const name = prompt("请输入用于存放「被删/高危优化后素材」的新分组名（例如：12.8被删优化重导）：");
+      if (!name || !name.trim()) return;
+      try {
+        const res = await apiJson("/api/platform/groups", {
+          method: "POST",
+          body: JSON.stringify({ name: name.trim() }),
+        });
+        await refreshPlatformGroups();
+        if (res.created && res.created.id) {
+          $("auditTargetGroupSelect").value = String(res.created.id);
+        }
+        showToast(`✅ 已创建分组「${name.trim()}」`);
+      } catch (err) {
+        showToast(`创建分组失败: ${err.message}`);
       }
-      showToast(`✅ 已创建分组「${name.trim()}」`);
-    } catch (err) {
-      showToast(`创建分组失败: ${err.message}`);
-    }
-  });
+    });
+  }
   $("btnBatchReimport").addEventListener("click", async () => {
     const selected = state.auditItems.filter((it) => state.auditSelectedKeys.has(it.audit_key));
     await executeBatchReimport(selected);
