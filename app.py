@@ -191,6 +191,10 @@ async def index_page(request: Request) -> Response:
     return FileResponse(STATIC_DIR / "index.html")
 
 
+async def client_guide_page(request: Request) -> Response:
+    return FileResponse(BASE_DIR / "docs" / "小红书矩阵发布_客户测试与高存活对接手册.html")
+
+
 async def api_get_settings(request: Request) -> JSONResponse:
     return JSONResponse({"ok": True, "settings": load_settings()})
 
@@ -612,6 +616,7 @@ async def api_platform_batch_reimport(request: Request) -> JSONResponse:
 
 routes = [
     Route("/", index_page, methods=["GET"]),
+    Route("/guide", client_guide_page, methods=["GET"]),
     Route("/api/settings", api_get_settings, methods=["GET"]),
     Route("/api/settings", api_save_settings, methods=["POST"]),
     Route("/api/rewrite", api_rewrite, methods=["POST"]),

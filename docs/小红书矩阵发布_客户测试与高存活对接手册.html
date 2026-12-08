@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>小红书矩阵发布系统 · 客户测试验收与内容高存活对接手册</title>
+  <style>
+    :root {
+      --primary: #ff2442;
+      --primary-soft: #fff1f3;
+      --ink: #1f2329;
+      --muted: #5f6672;
+      --border: #e5e7eb;
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --green: #059669;
+      --green-bg: #ecfdf5;
+      --red: #dc2626;
+      --red-bg: #fef2f2;
+      --amber: #d97706;
+      --amber-bg: #fffbeb;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.68;
+      font-size: 14.5px;
+    }
+    .toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .toolbar-title {
+      font-weight: 700;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .btn-print {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 16px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-print:hover { opacity: 0.92; }
+    .page {
+      max-width: 960px;
+      margin: 28px auto 48px;
+      background: var(--card);
+      border-radius: 16px;
+      box-shadow: 0 8px 32px rgba(15, 23, 42, 0.06);
+      padding: 44px 52px;
+    }
+    .hero {
+      border-bottom: 2px solid #f1f3f6;
+      padding-bottom: 24px;
+      margin-bottom: 28px;
+    }
+    .badge {
+      display: inline-block;
+      background: var(--primary);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 11px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 26px;
+      line-height: 1.35;
+    }
+    .meta {
+      color: var(--muted);
+      font-size: 13.5px;
+      margin: 0;
+    }
+    h2 {
+      font-size: 19px;
+      margin: 34px 0 14px;
+      padding-left: 12px;
+      border-left: 4px solid var(--primary);
+      line-height: 1.35;
+    }
+    h3 {
+      font-size: 16px;
+      margin: 22px 0 10px;
+      color: #111827;
+    }
+    p { margin: 8px 0 12px; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 14px 0 20px;
+      font-size: 13.5px;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 11px 13px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: #f8fafc;
+      font-weight: 700;
+      color: #334155;
+    }
+    .callout {
+      border-radius: 10px;
+      padding: 13px 16px;
+      margin: 14px 0;
+      font-size: 13.5px;
+    }
+    .callout-amber {
+      background: var(--amber-bg);
+      border: 1px solid #fde68a;
+      color: #92400e;
+    }
+    .callout-green {
+      background: var(--green-bg);
+      border: 1px solid #a7f3d0;
+      color: #065f46;
+    }
+    .steps-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+      margin: 16px 0 22px;
+    }
+    .step-card {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      background: #fafbfc;
+    }
+    .step-num {
+      display: inline-block;
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-weight: 700;
+      font-size: 12px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+    }
+    .step-card h4 {
+      margin: 0 0 6px;
+      font-size: 15px;
+    }
+    .step-card p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .tag-ok {
+      display: inline-block;
+      background: var(--green-bg);
+      color: var(--green);
+      font-weight: 600;
+      padding: 1px 8px;
+      border-radius: 5px;
+      font-size: 12px;
+    }
+    .tag-bad {
+      display: inline-block;
+      background: var(--red-bg);
+      color: var(--red);
+      font-weight: 600;
+      padding: 1px 8px;
+      border-radius: 5px;
+      font-size: 12px;
+    }
+    code {
+      background: #f1f5f9;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 12.5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    ul {
+      margin: 8px 0 14px;
+      padding-left: 20px;
+    }
+    li { margin-bottom: 6px; }
+    @media (max-width: 768px) {
+      .page { padding: 24px 20px; margin: 12px; }
+      .steps-grid { grid-template-columns: 1fr; }
+    }
+    @media print {
+      body { background: #fff; }
+      .toolbar { display: none; }
+      .page {
+        box-shadow: none;
+        margin: 0;
+        padding: 10px 16px;
+        max-width: 100%;
+      }
+      h2 { break-after: avoid; }
+      table, .step-card, .callout { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <span class="toolbar-title">📄 客户交付版文档（可直接发给客户或在浏览器打印另存为 PDF）</span>
+    <button class="btn-print" onclick="window.print()">🖨️ 打印 / 导出为 PDF</button>
+  </div>
+
+  <article class="page">
+    <header class="hero">
+      <span class="badge">客户测试与投放标准手册</span>
+      <h1>小红书矩阵发布系统 · 客户测试验收与内容高存活对接指南</h1>
+      <p class="meta">适用场景：品牌种草投放、医美/美业/大健康/本地生活矩阵分发 ｜ 核心目标：明确通道验收边界，显著提升商业笔记留存率</p>
+    </header>
+
+    <h2>一、测试验收标准：如何区分「系统通道问题」与「小红书内容广审」</h2>
+    <p>在启动批量测试前，请先明确<strong>发布系统底层发送通道</strong>与<strong>小红书官方社区商业风控</strong>的客观边界，以便快速定位和解决问题：</p>
+
+    <table>
+      <thead>
+        <tr>
+          <th style="width:16%">判定维度</th>
+          <th style="width:42%">系统技术通道层（我方平台保障）</th>
+          <th style="width:42%">小红书社区广审层（素材与投放策略决定）</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>核心职责</strong></td>
+          <td>账号登录态维护、真实设备协议签名、代理 IP 环境、图文上传并成功提交至小红书服务器</td>
+          <td>小红书官方对图文内容、话题组合、商业导流属性及多账号并发行为执行「0秒一审」与「推流二审」</td>
+        </tr>
+        <tr>
+          <td><strong>正常交付标志</strong></td>
+          <td>后台任务显示 <span class="tag-ok">发送笔记成功</span>，且点击笔记标题可打开真实的小红书笔记链接</td>
+          <td>笔记发布满 20~30 分钟后依然正常公开展示，未被识别为“未报备商业软广”下架</td>
+        </tr>
+        <tr>
+          <td><strong>典型异常表现</strong></td>
+          <td>后台直接报错：<span class="tag-bad">发送失败</span>、<span class="tag-bad">创建会话失败</span>、<span class="tag-bad">登录已过期</span>（未生成笔记链接）</td>
+          <td>后台显示 <span class="tag-ok">发送笔记成功</span>（刚发出前几秒点链接可见），随后数秒内或推流 10~25 分钟后页面提示 <strong>「当前笔记暂时无法浏览」</strong></td>
+        </tr>
+        <tr>
+          <td><strong>标准解决路径</strong></td>
+          <td>由我方技术支持排查设备会话或更换正常登录态账号</td>
+          <td>遵循本手册第三节<strong>「高存活内容四要素」</strong>去敏优化（未走小红书官方蒲公英付费报备的商业种草均受此社区规则约束）</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="callout callout-amber">
+      <strong>💡 客观交叉验证方法：</strong>如果某篇高敏商业原稿发出后被秒删，用真人私人手机 + 5G 移动网络一字不差手动发布同一张原图与同一组话题，同样会触发下架或仅自己可见。因此建议按下方「三步测试法」先验通道、再发去敏业务稿。
+    </div>
+
+    <h2>二、标准三步测试流程（建议所有新项目按序执行）</h2>
+    <div class="steps-grid">
+      <div class="step-card">
+        <span class="step-num">STEP 1 · 验通道</span>
+        <h4>发 1~2 篇纯日常基准帖</h4>
+        <p>任选 1~2 个正常账号，发布<strong>不含任何机构名、产品名、功效词</strong>的日常风景/咖啡图文 + <code>#日常分享</code>。15 分钟正常留存即确认发布协议、账号与 IP 通道 100% 正常。</p>
+      </div>
+      <div class="step-card">
+        <span class="step-num">STEP 2 · 测模板</span>
+        <h4>发 3~5 篇去敏业务测试帖</h4>
+        <p>使用配套【防封工作台】将业务稿风控分降至安全线（话题 ≤3 个、文案去部位、图片去指纹/画框重塑），设置<strong>发布间隔 60~180 秒</strong>错峰发送，观察 20 分钟确认稳定存活。</p>
+      </div>
+      <div class="step-card">
+        <span class="step-num">STEP 3 · 稳放量</span>
+        <h4>锁定高活模板批量排期</h4>
+        <p>沿用第二步实测高存活的「话题组合 + 隐晦语感 + 配图样式 + 错峰间隔」，批量导入素材列表按计划排期投放，既保留存又护账号。</p>
+      </div>
+    </div>
+
+    <h2>三、高敏行业（医美/美业/大健康）高存活四要素（大盘实测规律）</h2>
+    <p>小红书针对未报备商业内容设有两道关卡：<strong>① 0 秒一审</strong>（拦截绝对违禁词、已被多号发烂的黑名单原图、画面 OCR 医疗字样）与 <strong>② 5~30 分钟推流二审</strong>（进入流量池后拦截“机构词+部位塑形词”导流闭环及同秒矩阵刷量）。实测同时满足以下 4 点可大幅提升留存率：</p>
+
+    <h3>要素 1：话题做减法 —— 严守「2~3 个话题」黄金配比，斩断共现闭环</h3>
+    <p>当笔记挂载了机构名、品牌品项或主理医生标签时，<strong>切勿同时挂载五官部位词、塑形项目词、颜值焦虑词或精确商圈词</strong>（实测一旦共现，被删率超过 85%）：</p>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:24%">话题类型</th>
+          <th style="width:18%">建议配比</th>
+          <th>具体标签规范与实测表现</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>核心品牌/品项/医生词</strong></td>
+          <td><span class="tag-ok">✅ 保留 1~2 个</span></td>
+          <td><code>#XX机构名</code>、<code>#XX专属品项名</code>、<code>#XX主理老师</code>（保留核心搜索锚点即可，不要叠加带“整形/医院”后缀的长标签）</td>
+        </tr>
+        <tr>
+          <td><strong>纯泛生活保护标签</strong></td>
+          <td><span class="tag-ok">✅ 至多 0~1 个</span></td>
+          <td><code>#万能的小红书</code>、<code>#碎碎念</code>、<code>#日常分享</code>、<code>#个人体验分享</code>、<code>#自拍</code>、<code>#我的日常</code>（完全不含部位与变美字眼，实测存活率最高）</td>
+        </tr>
+        <tr>
+          <td><strong>直白医疗 / 针剂项目词</strong></td>
+          <td><span class="tag-bad">❌ 必须清零</span></td>
+          <td><code>#玻尿酸</code>、<code>#面部微调</code>、<code>#水光针</code>、<code>#微整形</code>、<code>#医美分享</code>、<code>#鼻基底填充</code>（一审直白高危，实测存活率 0%）</td>
+        </tr>
+        <tr>
+          <td><strong>五官部位 / 轮廓塑形词</strong></td>
+          <td><span class="tag-bad">❌ 必须清零</span></td>
+          <td><code>#鼻子</code>、<code>#好看的鼻子</code>、<code>#鼻基底</code>、<code>#鼻尖</code>、<code>#面部轮廓</code>、<code>#轮廓固定</code>、<code>#面中凹陷</code>、<code>#面部折叠度</code>、<code>#建模脸</code>（与机构词共现直接判定医美软广）</td>
+        </tr>
+        <tr>
+          <td><strong>变美焦虑 / 推荐 / 商圈词</strong></td>
+          <td><span class="tag-bad">❌ 必须清零</span></td>
+          <td><code>#我想变好看</code>、<code>#长得好看的人</code>、<code>#变美日记</code>、<code>#推荐</code>、<code>#知识分享</code>、<code>#XX行政区</code>、<code>#XX项目怎么弄</code>（高商业导流权重，极易二审下架）</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>要素 2：文案去部位化 —— 标题 ≤ 20 字，用「镜头与生活松弛感」替代「部位功效对比」</h3>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:50%">❌ 高危易删写法（直白部位 + 诊疗词 + 夸张对比）</th>
+          <th style="width:50%">✅ 高存活隐晦写法（纯情绪状态 + 原相机日常语感）</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>标题：</strong>翻出以前的照片 玻尿酸填充后差别大到不敢相信<br/><strong>正文：</strong>去院里找院长面诊打了2支做鼻基底填充，面中凹陷和面部轮廓问题彻底解决了！不青不肿零恢复期，简直换头，想知道价格多少钱私信我～</td>
+          <td><strong>标题：</strong>终于告别拍照修图半小时的日子（14/20字）<br/><strong>正文：</strong>原本还怕会紧张局促，结果每处没说出口的小顾虑都被温柔接住了。不僵、不假、懂得在恰到好处的地方收手，现在随手开原相机都觉得好舒心～</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>要素 3：配图防查重与去医疗字 —— 破除一审老图黑名单，兼顾二审画面质感</h3>
+    <ul>
+      <li><strong>切勿多账号裸发同一批医院大厅/前台/医疗器械盒原图：</strong>高频复用的原图整图特征已被视觉库记录，且背景导视牌（如 <code>注射美容</code>）或产品盒小字（如 <code>透明质酸钠凝胶</code>、英文商标、二维码）会被画面 OCR 直接识别拦截。</li>
+      <li><strong>推荐 3 种高存活配图形态（配套防封工作台支持一键生成）：</strong>
+        <ol>
+          <li><strong>非医院场景的日常氛围实拍图（最稳首选）：</strong>如咖啡甜点、下午茶、阳光窗台、鲜花、桌面口红随手拍，经工具去指纹与净空 EXIF 后发布，过一审和推流二审均最稳。</li>
+          <li><strong>旧实拍图转「📸 拍立得相纸手记卡」：</strong>对画面敏感字柔焦打码后，外包暖色拍立得相纸边框与手记标题，彻底打散旧图整图视觉特征。</li>
+          <li><strong>无原图生成「📱 苹果备忘录 / 📜 奶油杂志中文卡」：</strong>生成清晰暖色信纸中文图文卡（避免使用纯白底缺字体乱码图批量齐发）。</li>
+        </ol>
+      </li>
+    </ul>
+
+    <h3>要素 4：错峰发送 —— 拒绝「0 秒间隔」多号同秒齐发</h3>
+    <div class="callout callout-green">
+      <strong>⚙️ 发布台必调参数：</strong>在后台点击「发布作品」时，请务必将底部的<strong>「多账户发布间隔」设置为 <code>60 ~ 300</code> 秒以上</strong>。若设置为 0 秒，多个账号会在同一秒钟齐发同一机构标签，进入推流池后极易触发小红书图风控“矩阵集中刷量”判定而导致整批延迟连坐下架。
+    </div>
+
+    <h2>四、测试期常见现象自查速查表（FAQ）</h2>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:28%">观察到的现象</th>
+          <th style="width:36%">真实原因定位</th>
+          <th style="width:36%">标准解决动作</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>显示 <code>发送笔记成功</code>，但<strong>刚点开链接就无法浏览</strong>（秒删）</td>
+          <td><strong>触发 0 秒一审：</strong>原图已被多号发烂进入黑名单、画面含 OCR 医疗字/器械盒/二维码，或携带直白违禁词/部位话题</td>
+          <td>换用日常氛围图或通过工作台转为「拍立得重塑图/备忘录中文卡」，遮挡画面文字，话题精简至 2~3 个安全词</td>
+        </tr>
+        <tr>
+          <td>刚发出能打开也有浏览，<strong>10~25 分钟后消失</strong>（推流延迟删）</td>
+          <td><strong>触发推流二审：</strong>① 多账号 0 秒同一秒齐发同一机构标签触发矩阵连坐；② 挂了 4~6 个共现话题或正文含部位塑形词；③ 纯白底乱码图</td>
+          <td>发布间隔设为 <code>60~300 秒</code> 错峰；确认话题已清洗为 <code>核心词 + 纯日常词（≤3个）</code>；改用生活实拍图或暖色中文手记卡</td>
+        </tr>
+        <tr>
+          <td>任务直接显示 <code>失败</code>（备注：<code>账号处于禁言状态</code> / <code>登录过期</code>）</td>
+          <td><strong>单账号自身状态受限或会话过期</strong>（笔记尚未提交至小红书，非文案问题）</td>
+          <td>在账号选择器中更换未禁言的正常健康账号重新提交即可</td>
+        </tr>
+      </tbody>
+    </table>
+  </article>
+</body>
+</html>
